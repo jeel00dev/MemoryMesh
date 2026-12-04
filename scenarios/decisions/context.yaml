@@ -1,0 +1,91 @@
+scenario: decisions-context
+title: "Context: missing qualifiers, different environments and multi-valued facts"
+description: >
+  Server C. A statement without an environment is set aside with a question instead of being guessed.
+  Production and staging values coexist. Several installed Python versions coexist until one is removed.
+pack: fleet-ops
+sources:
+  inventory: {kind: inventory_scan, name: Fleet inventory}
+  deploy: {kind: deploy_receipt, name: Deploy system}
+  chat: {kind: chat, name: "#ops chat"}
+
+events:
+  - id: C1
+    at: 2026-03-01T09:00:00Z
+    source: chat
+    text: "Alex: server C is on Python 3.11."
+    claims:
+      - {entity: server-c, attribute: runtime.default_python, value: "3.11",
+         valid_from: 2026-03-01T09:00:00Z, start_exact: false}
+    expect: [defer]           # which environment? asked, not guessed
+
+  - id: C2
+    at: 2026-03-02T09:00:00Z
+    source: inventory
+    text: "Inventory: server C production default interpreter Python 3.11; installed: 3.11."
+    claims:
+      - {entity: server-c, attribute: runtime.default_python, scope: {env: prod}, value: "3.11",
+         modality: observed, valid_from: 2026-03-02T00:00:00Z}
+      - {entity: server-c, attribute: runtime.installed_python, value: "3.11",
+         modality: observed, valid_from: 2026-03-02T00:00:00Z}
+    expect: [record, record]
+
+  - id: C3
+    at: 2026-03-03T09:00:00Z
+    source: deploy
+    text: "Deploy receipt #6001: server C staging default interpreter set to Python 3.12."
+    claims:
+      - {entity: server-c, attribute: runtime.default_python, scope: {env: staging}, value: "3.12",
+         modality: observed, valid_from: 2026-03-03T00:00:00Z}
+    expect: [coexist]         # not a contradiction: a different environment
+
+  - id: C4
+    at: 2026-03-04T09:00:00Z
+    source: inventory
+    text: "Inventory: Python 3.12 is now also installed on server C."
+    claims:
+      - {entity: server-c, attribute: runtime.installed_python, value: "3.12",
+         modality: observed, valid_from: 2026-03-04T00:00:00Z}
+    expect: [coexist]         # installed versions are a set
+
+  - id: C5
+    at: 2026-03-06T09:00:00Z
+    source: inventory
+    text: "Inventory: Python 3.11 was uninstalled from server C."
+    claims:
+      - {entity: server-c, attribute: runtime.installed_python, value: "3.11", present: false,
+         modality: observed, valid_from: 2026-03-06T00:00:00Z}
+    expect: [replace]
+
+queries:
+  - id: installed-mid
+    question: "Which Python versions were installed on server C on 5 March?"
+    entity: server-c
+    attribute: runtime.installed_python
+    valid_at: 2026-03-05T00:00:00Z
+    expect: {members: ["3.11", "3.12"]}
+
+  - id: installed-later
+    question: "Which were installed on 7 March?"
+    entity: server-c
+    attribute: runtime.installed_python
+    valid_at: 2026-03-07T00:00:00Z
+    expect: {members: ["3.12"]}
+
+  - id: no-env
+    question: "Which Python does server C use on 4 March? (no environment given)"
+    entity: server-c
+    attribute: runtime.default_python
+    valid_at: 2026-03-04T00:00:00Z
+    expect: {contexts: 2}
+
+  - id: prod
+    question: "And production specifically?"
+    entity: server-c
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-03-04T00:00:00Z
+    expect: {status: accepted, value: "3.11", support: [C2]}
+
+final_status:
+  C1#1: needs_scope

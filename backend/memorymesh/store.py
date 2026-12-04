@@ -1,0 +1,398 @@
+"""PostgreSQL access for MemoryMesh. All SQL lives here."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
+from importlib import resources
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from psycopg.types.range import Range
+
+from .model import Alternative, Claim, ClaimStatus, Decision, Interval, Key, Modality, parse_scope_key
+
+DEFAULT_DSN = "postgresql://memorymesh:memorymesh@127.0.0.1:5433/memorymesh"
+
+_TABLES_BY_DEPENDENCY = ("belief", "decision", "claim", "observation", "entity_alias", "entity", "source", "tenant")
+
+
+def connect(dsn: str | None = None) -> psycopg.Connection:
+    conn = psycopg.connect(dsn or os.environ.get("MEMORYMESH_DSN", DEFAULT_DSN), row_factory=dict_row,
+                           autocommit=True)
+    conn.execute("SET TIME ZONE 'UTC'")
+    return conn
+
+
+def _claim(row: dict[str, Any]) -> Claim:
+    return Claim(
+        id=row["id"],
+        observation_id=row["observation_id"],
+        source_id=row["source_id"],
+        source_kind=row["source_kind"],
+        key=Key(row["entity_id"], row["attribute"], row["scope_key"], row["member"]),
+        value=row["value"],
+        modality=Modality(row["modality"]),
+        valid_from=row["valid_from"],
+        valid_to=row["valid_to"],
+        start_exact=row["start_exact"],
+        authority=row["authority"],
+        recorded_at=row["recorded_at"],
+        quotes_observation=row["quotes_observation"],
+        amends_observation=row["amends_observation"],
+        superseded_by=row["superseded_by"],
+        retracted_by=row["retracted_by"],
+        evidence=row["evidence"],
+        status=ClaimStatus(row["status"]) if row["status"] != "pending" else None,
+        status_reason=row["status_reason"],
+    )
+
+
+def interval_from_row(row: dict[str, Any]) -> Interval:
+    return Interval(
+        start=row["valid"].lower,
+        end=row["valid"].upper,
+        status=row["status"],
+        value=row["value"],
+        alternatives=[Alternative(a["value"], a["support"]) for a in row["alternatives"]],
+        support=list(row["support"]),
+        corroboration=list(row["corroboration"]),
+        start_exact=row["start_exact"],
+        earliest_start=row["earliest_start"],
+        justification=row["justification"],
+    )
+
+
+class Store:
+    def __init__(self, conn: psycopg.Connection):
+        self.conn = conn
+
+    # ---------------------------------------------------------------- setup
+    @contextmanager
+    def transaction(self) -> Iterator[Store]:
+        with self.conn.transaction():
+            yield self
+
+    def init_schema(self) -> None:
+        sql = resources.files("memorymesh").joinpath("schema.sql").read_text()
+        self.conn.execute(sql)
+
+    def drop_tenant(self, tenant: str) -> None:
+        with self.transaction():
+            for table in _TABLES_BY_DEPENDENCY:
+                column = "id" if table == "tenant" else "tenant"
+                self.conn.execute(f"DELETE FROM {table} WHERE {column} = %s", (tenant,))
+
+    def create_tenant(self, tenant: str, pack: str) -> None:
+        self.conn.execute("INSERT INTO tenant (id, pack) VALUES (%s, %s)", (tenant, pack))
+
+    def tenant(self, tenant: str) -> dict[str, Any] | None:
+        return self.conn.execute("SELECT * FROM tenant WHERE id = %s", (tenant,)).fetchone()
+
+    def tenants(self) -> list[dict[str, Any]]:
+        return self.conn.execute("SELECT * FROM tenant ORDER BY id").fetchall()
+
+    def lock_tenant(self, tenant: str) -> dict[str, Any]:
+        row = self.conn.execute("SELECT * FROM tenant WHERE id = %s FOR UPDATE", (tenant,)).fetchone()
+        if row is None:
+            raise KeyError(f"unknown tenant {tenant!r}")
+        return row
+
+    def set_clock(self, tenant: str, recorded_at: datetime) -> None:
+        self.conn.execute("UPDATE tenant SET last_recorded_at = %s WHERE id = %s", (recorded_at, tenant))
+
+    def lock_keys(self, tenant: str, keys: list[Key]) -> None:
+        # Serialises writers per key; writers of different keys proceed in parallel. Locks are
+        # taken in sorted order (unnest preserves array order) so concurrent writers cannot deadlock.
+        if not keys:
+            return
+        names = sorted(f"{tenant}|{k.entity}|{k.attribute}|{k.scope_key}|{k.member}" for k in keys)
+        self.conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(k, 0)) FROM unnest(%s::text[]) AS k",
+                          (names,)).fetchall()
+
+    # -------------------------------------------------- sources and entities
+    def upsert_source(self, tenant: str, source_id: str, kind: str, name: str) -> None:
+        self.conn.execute(
+            """INSERT INTO source (tenant, id, kind, name) VALUES (%s, %s, %s, %s)
+               ON CONFLICT (tenant, id) DO UPDATE SET kind = excluded.kind, name = excluded.name""",
+            (tenant, source_id, kind, name),
+        )
+
+    def source(self, tenant: str, source_id: str) -> dict[str, Any] | None:
+        return self.conn.execute("SELECT * FROM source WHERE tenant = %s AND id = %s", (tenant, source_id)).fetchone()
+
+    def upsert_entity(self, tenant: str, entity_id: str, type_: str | None, name: str | None) -> None:
+        self.conn.execute(
+            """INSERT INTO entity (tenant, id, type, name) VALUES (%s, %s, %s, %s)
+               ON CONFLICT (tenant, id) DO UPDATE
+               SET type = COALESCE(excluded.type, entity.type), name = COALESCE(excluded.name, entity.name)""",
+            (tenant, entity_id, type_, name),
+        )
+
+    def add_alias(self, tenant: str, alias: str, entity_id: str) -> None:
+        self.conn.execute(
+            """INSERT INTO entity_alias (tenant, alias, entity_id) VALUES (%s, %s, %s)
+               ON CONFLICT (tenant, alias) DO UPDATE SET entity_id = excluded.entity_id""",
+            (tenant, alias.lower(), entity_id),
+        )
+
+    def lookup_entity(self, tenant: str, name: str) -> tuple[str, bool]:
+        """Resolve a name or alias to an entity id; the flag says whether the entity already exists."""
+        row = self.conn.execute(
+            """SELECT (SELECT id FROM entity WHERE tenant = %(t)s AND id = %(n)s) AS direct,
+                      (SELECT entity_id FROM entity_alias WHERE tenant = %(t)s AND alias = lower(%(n)s)) AS alias""",
+            {"t": tenant, "n": name},
+        ).fetchone()
+        if row["direct"]:
+            return row["direct"], True
+        if row["alias"]:
+            return row["alias"], True
+        return name, False
+
+    def resolve_entity(self, tenant: str, name: str) -> str:
+        return self.lookup_entity(tenant, name)[0]
+
+    # ---------------------------------------------------------- observations
+    def find_duplicate(self, tenant: str, obs_id: str | None, source_id: str, external_id: str | None,
+                       content_hash: str) -> str | None:
+        """Same observation id, same producer event id, or identical content from the same source."""
+        row = self.conn.execute(
+            """SELECT id FROM observation WHERE tenant = %(t)s
+               AND (id = %(id)s OR (source_id = %(s)s AND (external_id = %(x)s OR content_hash = %(h)s)))
+               ORDER BY (id = %(id)s) DESC NULLS LAST LIMIT 1""",
+            {"t": tenant, "id": obs_id, "s": source_id, "x": external_id, "h": content_hash},
+        ).fetchone()
+        return row["id"] if row else None
+
+    def insert_observation(self, tenant: str, row: dict[str, Any]) -> None:
+        self.conn.execute(
+            """INSERT INTO observation (tenant, id, source_id, external_id, content, payload, content_hash,
+                                        reported_at, recorded_at, quotes, amends, retracts)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (tenant, row["id"], row["source_id"], row.get("external_id"), row.get("content"),
+             Jsonb(row.get("payload", {})), row["content_hash"], row.get("reported_at"), row["recorded_at"],
+             row.get("quotes"), row.get("amends"), row.get("retracts")),
+        )
+
+    def observation(self, tenant: str, obs_id: str) -> dict[str, Any] | None:
+        return self.conn.execute(
+            """SELECT o.*, s.kind AS source_kind, s.name AS source_name FROM observation o
+               JOIN source s ON s.tenant = o.tenant AND s.id = o.source_id
+               WHERE o.tenant = %s AND o.id = %s""",
+            (tenant, obs_id),
+        ).fetchone()
+
+    def observations(self, tenant: str) -> list[dict[str, Any]]:
+        return self.conn.execute(
+            """SELECT o.*, s.kind AS source_kind, s.name AS source_name FROM observation o
+               JOIN source s ON s.tenant = o.tenant AND s.id = o.source_id
+               WHERE o.tenant = %s ORDER BY o.recorded_at, o.id""",
+            (tenant,),
+        ).fetchall()
+
+    def follow_ups(self, tenant: str, target: str, source_id: str) -> tuple[str | None, str | None]:
+        """Observations that already amend or retract `target` (evidence that arrived out of order)."""
+        rows = self.conn.execute(
+            """SELECT id, amends, retracts FROM observation WHERE tenant = %(t)s AND source_id = %(s)s
+               AND (amends = %(o)s OR retracts = %(o)s) ORDER BY recorded_at""",
+            {"t": tenant, "s": source_id, "o": target},
+        ).fetchall()
+        amender = next((r["id"] for r in rows if r["amends"] == target), None)
+        retractor = next((r["id"] for r in rows if r["retracts"] == target), None)
+        return amender, retractor
+
+    # ---------------------------------------------------------------- claims
+    def insert_claim(self, tenant: str, c: Claim, scope: dict[str, str]) -> None:
+        self.conn.execute(
+            """INSERT INTO claim (tenant, id, observation_id, source_id, source_kind, entity_id, attribute, scope,
+                                  scope_key, member, value, modality, valid_from, valid_to, start_exact, authority,
+                                  recorded_at, quotes_observation, amends_observation, superseded_by, retracted_by,
+                                  evidence, status, status_reason)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (tenant, c.id, c.observation_id, c.source_id, c.source_kind, c.key.entity, c.key.attribute, Jsonb(scope),
+             c.key.scope_key, c.key.member, Jsonb(c.value), c.modality.value, c.valid_from, c.valid_to,
+             c.start_exact, c.authority, c.recorded_at, c.quotes_observation, c.amends_observation,
+             c.superseded_by, c.retracted_by, c.evidence, c.status.value if c.status else "pending",
+             c.status_reason or ""),
+        )
+
+    def claims_for_key(self, tenant: str, key: Key) -> list[Claim]:
+        rows = self.conn.execute(
+            """SELECT * FROM claim WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s
+               AND member = %s AND status <> 'needs_scope' ORDER BY id""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member),
+        ).fetchall()
+        return [_claim(r) for r in rows]
+
+    def claims_of_observation(self, tenant: str, obs_id: str, source_id: str | None = None) -> list[Claim]:
+        sql = "SELECT * FROM claim WHERE tenant = %s AND observation_id = %s"
+        params: list[Any] = [tenant, obs_id]
+        if source_id is not None:
+            sql += " AND source_id = %s"
+            params.append(source_id)
+        return [_claim(r) for r in self.conn.execute(sql + " ORDER BY id", params).fetchall()]
+
+    def claim_rows(self, tenant: str, claim_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not claim_ids:
+            return {}
+        rows = self.conn.execute(
+            """SELECT c.*, o.content AS observation_text, s.name AS source_name
+               FROM claim c
+               JOIN observation o ON o.tenant = c.tenant AND o.id = c.observation_id
+               JOIN source s ON s.tenant = c.tenant AND s.id = c.source_id
+               WHERE c.tenant = %s AND c.id = ANY(%s)""",
+            (tenant, claim_ids),
+        ).fetchall()
+        return {r["id"]: r for r in rows}
+
+    def plans_for_key(self, tenant: str, key: Key, known_by: datetime) -> list[dict[str, Any]]:
+        return self.conn.execute(
+            """SELECT c.*, s.name AS source_name FROM claim c
+               JOIN source s ON s.tenant = c.tenant AND s.id = c.source_id
+               WHERE c.tenant = %s AND c.entity_id = %s AND c.attribute = %s AND c.scope_key = %s
+               AND c.member = %s AND c.modality = 'planned' AND c.recorded_at <= %s
+               AND c.retracted_by IS NULL AND c.superseded_by IS NULL ORDER BY c.valid_from""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member, known_by),
+        ).fetchall()
+
+    def mark(self, tenant: str, claim_ids: list[str], column: str, by: str) -> None:
+        assert column in ("superseded_by", "retracted_by")
+        self.conn.execute(f"UPDATE claim SET {column} = %s WHERE tenant = %s AND id = ANY(%s)",
+                          (by, tenant, claim_ids))
+
+    def update_statuses(self, tenant: str, statuses: dict[str, tuple[ClaimStatus, str]]) -> None:
+        with self.conn.cursor() as cur:
+            cur.executemany(
+                "UPDATE claim SET status = %s, status_reason = %s WHERE tenant = %s AND id = %s",
+                [(s.value, reason, tenant, cid) for cid, (s, reason) in statuses.items()],
+            )
+
+    def set_claim_status(self, tenant: str, claim_id: str, status: ClaimStatus, reason: str) -> None:
+        self.update_statuses(tenant, {claim_id: (status, reason)})
+
+    # ------------------------------------------------------------- decisions
+    def insert_decision(self, tenant: str, d: Decision, policy_version: str, decided_at: datetime) -> None:
+        key = d.key
+        self.conn.execute(
+            """INSERT INTO decision (tenant, observation_id, claim_id, action, rule, reason, policy_version,
+                                     entity_id, attribute, scope, member, affected, effects, decided_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (tenant, d.observation_id, d.claim_id, d.action.value, d.rule, d.reason, policy_version,
+             key.entity if key else None, key.attribute if key else None, Jsonb(key.scope) if key else None,
+             key.member if key else None, Jsonb([a.as_dict() for a in d.affected]), Jsonb(d.effects), decided_at),
+        )
+
+    def decisions(self, tenant: str, observation_id: str | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM decision WHERE tenant = %s"
+        params: list[Any] = [tenant]
+        if observation_id:
+            sql += " AND observation_id = %s"
+            params.append(observation_id)
+        return self.conn.execute(sql + " ORDER BY seq", params).fetchall()
+
+    # --------------------------------------------------------------- beliefs
+    def current_intervals(self, tenant: str, key: Key) -> list[Interval]:
+        rows = self.conn.execute(
+            """SELECT * FROM belief WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s
+               AND member = %s AND upper_inf(known) ORDER BY lower(valid)""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member),
+        ).fetchall()
+        return [interval_from_row(r) for r in rows]
+
+    def materialize(self, tenant: str, key: Key, intervals: list[Interval], known_from: datetime,
+                    derived: bool = False) -> tuple[list[Interval], list[Interval]]:
+        """Make `intervals` the current belief for `key` from `known_from` on.
+
+        Returns (closed, opened). Beliefs that stop holding get their `known` range
+        closed rather than deleted, so every earlier state stays queryable.
+        """
+        rows = self.conn.execute(
+            """SELECT belief.*, lower(known) AS known_from FROM belief
+               WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s AND member = %s
+               AND upper_inf(known)""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member),
+        ).fetchall()
+        current = {r["signature"]: r for r in rows}
+        wanted = {iv.signature(): iv for iv in intervals}
+        closed: list[Interval] = []
+        opened: list[Interval] = []
+        for sig, row in current.items():
+            if sig in wanted:
+                continue
+            closed.append(interval_from_row(row))
+            if row["known_from"] == known_from:  # never visible to any reader: drop it
+                self.conn.execute("DELETE FROM belief WHERE tenant = %s AND id = %s", (tenant, row["id"]))
+            else:
+                self.conn.execute(
+                    "UPDATE belief SET known = tstzrange(lower(known), %s, '[)') WHERE tenant = %s AND id = %s",
+                    (known_from, tenant, row["id"]),
+                )
+        scope = parse_scope_key(key.scope_key)
+        for sig, iv in wanted.items():
+            if sig in current:
+                continue
+            opened.append(iv)
+            self.conn.execute(
+                """INSERT INTO belief (tenant, entity_id, attribute, scope, scope_key, member, status, value,
+                                       alternatives, support, corroboration, start_exact, earliest_start, derived,
+                                       justification, signature, valid, known)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::tstzrange, %s::tstzrange)""",
+                (tenant, key.entity, key.attribute, Jsonb(scope), key.scope_key, key.member, iv.status,
+                 Jsonb(iv.value) if iv.status == "accepted" else None,
+                 Jsonb([{"value": a.value, "support": a.support} for a in iv.alternatives]),
+                 iv.support, iv.corroboration, iv.start_exact, iv.earliest_start, derived, Jsonb(iv.justification),
+                 sig, Range(iv.start, iv.end, "[)"), Range(known_from, None, "[)")),
+            )
+        return closed, opened
+
+    def belief_at(self, tenant: str, key: Key, valid_at: datetime, known_by: datetime) -> dict[str, Any] | None:
+        return self.conn.execute(
+            """SELECT * FROM belief WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s
+               AND member = %s AND valid @> %s::timestamptz AND known @> %s::timestamptz""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member, valid_at, known_by),
+        ).fetchone()
+
+    def beliefs_at(self, tenant: str, entity: str, attribute: str, valid_at: datetime,
+                   known_by: datetime) -> list[dict[str, Any]]:
+        """Every scope and member of (entity, attribute) at one instant."""
+        return self.conn.execute(
+            """SELECT * FROM belief WHERE tenant = %s AND entity_id = %s AND attribute = %s
+               AND valid @> %s::timestamptz AND known @> %s::timestamptz ORDER BY scope_key, member""",
+            (tenant, entity, attribute, valid_at, known_by),
+        ).fetchall()
+
+    def known_keys(self, tenant: str, entity: str, attribute: str) -> list[Key]:
+        rows = self.conn.execute(
+            """SELECT DISTINCT scope_key, member FROM claim WHERE tenant = %s AND entity_id = %s AND attribute = %s
+               AND status <> 'needs_scope' ORDER BY scope_key, member""",
+            (tenant, entity, attribute),
+        ).fetchall()
+        return [Key(entity, attribute, r["scope_key"], r["member"]) for r in rows]
+
+    def timeline_rows(self, tenant: str, key: Key, known_by: datetime) -> list[dict[str, Any]]:
+        return self.conn.execute(
+            """SELECT * FROM belief WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s
+               AND member = %s AND known @> %s::timestamptz ORDER BY lower(valid)""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member, known_by),
+        ).fetchall()
+
+    def evolution_rows(self, tenant: str, key: Key, valid_at: datetime) -> list[dict[str, Any]]:
+        return self.conn.execute(
+            """SELECT * FROM belief WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s
+               AND member = %s AND valid @> %s::timestamptz ORDER BY lower(known)""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member, valid_at),
+        ).fetchall()
+
+    def find(self, tenant: str, attribute: str, value: Any, scope_key: str | None, valid_at: datetime,
+             known_by: datetime) -> list[dict[str, Any]]:
+        sql = """SELECT * FROM belief WHERE tenant = %s AND attribute = %s AND status = 'accepted'
+                 AND value = %s AND valid @> %s::timestamptz AND known @> %s::timestamptz"""
+        params: list[Any] = [tenant, attribute, Jsonb(value), valid_at, known_by]
+        if scope_key is not None:
+            sql += " AND scope_key = %s"
+            params.append(scope_key)
+        return self.conn.execute(sql + " ORDER BY entity_id, scope_key", params).fetchall()

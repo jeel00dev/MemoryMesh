@@ -1,0 +1,47 @@
+# Domain pack: memory for an on-call infrastructure agent.
+# Authority is 0-100. Thresholds are per attribute; see docs/architecture.md#authority-policy.
+pack: fleet-ops
+version: "2026-12-05.1"
+description: >
+  Service runtimes, installed software and the build decisions that depend on them.
+  Deploy receipts and live observations outrank tickets, chat and wiki pages.
+
+source_kinds:
+  deploy_receipt: {authority: 90, description: "Issued by the deployment system for each rollout or amendment"}
+  inventory_scan: {authority: 80, description: "Scheduled scan of what is installed and configured"}
+  runtime_probe: {authority: 80, description: "Live check of a running instance"}
+  ticket: {authority: 40, description: "Change tickets; mostly plans"}
+  chat: {authority: 30, description: "Messages from people"}
+  wiki: {authority: 10, description: "Team wiki pages; often copied, rarely updated"}
+
+attributes:
+  runtime.default_python:
+    description: Default Python interpreter of a server environment
+    entity_type: server
+    scope_dims: [env]
+    required_scope: [env]
+    min_authority: 20     # wiki pages never count as support
+    establish_min: 30     # a person's report can establish a first value
+    change_min: 70        # only receipts, scans and probes can change it
+    conflict_window_seconds: 300
+
+  runtime.installed_python:
+    description: Python versions installed on a server (several can coexist)
+    entity_type: server
+    cardinality: many
+    min_authority: 20
+    establish_min: 30
+    change_min: 70
+
+  build.wheel_tag:
+    description: Wheel tag the build pipeline selects for a server environment
+    entity_type: server
+    scope_dims: [env]
+    derived: true
+
+derivations:
+  - id: R1
+    description: Select the cp310 wheel when the default interpreter is 3.10
+    target: build.wheel_tag
+    premise: runtime.default_python
+    map: {"3.10": cp310}

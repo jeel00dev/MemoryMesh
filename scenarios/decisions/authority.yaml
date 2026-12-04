@@ -1,0 +1,139 @@
+scenario: decisions-authority
+title: "Authority: who may establish, change, confirm or contradict a value"
+description: >
+  Server B production. A wiki page alone is not enough to believe anything; a person can establish a
+  first value; a scan outranks a simultaneous chat message; weaker sources cannot move an accepted
+  value; two equal probes produce a dispute that a deploy receipt later settles.
+pack: fleet-ops
+sources:
+  inventory: {kind: inventory_scan, name: Fleet inventory}
+  deploy: {kind: deploy_receipt, name: Deploy system}
+  probe: {kind: runtime_probe, name: Runtime probe eu-1}
+  probe2: {kind: runtime_probe, name: Runtime probe eu-2}
+  chat: {kind: chat, name: "#ops chat"}
+  wiki: {kind: wiki, name: Team wiki}
+
+events:
+  - id: A1
+    at: 2026-03-01T08:00:00Z
+    source: wiki
+    text: "Wiki: server B production runs Python 3.9."
+    claims:
+      - {entity: server-b, attribute: runtime.default_python, scope: {env: prod}, value: "3.9",
+         valid_from: 2026-03-01T08:00:00Z, start_exact: false}
+    expect: [defer]          # unverified: too little authority to establish anything
+
+  - id: A2
+    at: 2026-03-02T10:00:30Z
+    source: chat
+    text: "Priya in #ops: server B prod is on Python 3.11."
+    claims:
+      - {entity: server-b, attribute: runtime.default_python, scope: {env: prod}, value: "3.11",
+         valid_from: 2026-03-02T10:00:00Z, start_exact: false}
+    expect: [record]          # a person may establish a first value
+
+  - id: A3
+    at: 2026-03-02T10:03:00Z
+    source: inventory
+    text: "Inventory scan 10:02: server B prod default interpreter is Python 3.12."
+    claims:
+      - {entity: server-b, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         modality: observed, valid_from: 2026-03-02T10:02:00Z, start_exact: false}
+    expect: [modify]          # stronger evidence for the same moment corrects the chat message
+
+  - id: A4
+    at: 2026-03-04T09:00:00Z
+    source: probe
+    text: "Probe eu-1: server B prod reports Python 3.12."
+    claims:
+      - {entity: server-b, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         modality: observed, valid_from: 2026-03-04T09:00:00Z, start_exact: false}
+    expect: [corroborate]     # independent confirmation
+
+  - id: A5
+    at: 2026-03-05T15:00:00Z
+    source: chat
+    text: "Sam in #ops: pretty sure server B prod went back to 3.11."
+    claims:
+      - {entity: server-b, attribute: runtime.default_python, scope: {env: prod}, value: "3.11",
+         valid_from: 2026-03-05T15:00:00Z, start_exact: false}
+    expect: [reject]          # chat cannot change an accepted value
+
+  - id: A6
+    at: 2026-03-06T09:00:00Z
+    source: wiki
+    text: "Wiki (last edited in 2025): server B prod uses Python 3.10."
+    claims:
+      - {entity: server-b, attribute: runtime.default_python, scope: {env: prod}, value: "3.10",
+         valid_from: 2026-03-06T09:00:00Z, start_exact: false}
+    expect: [reject]          # below the admission threshold and contradicts accepted state
+
+  - id: A7
+    at: 2026-03-06T10:00:00Z
+    source: wiki
+    text: "Wiki (updated): server B prod uses Python 3.12."
+    claims:
+      - {entity: server-b, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         valid_from: 2026-03-06T10:00:00Z, start_exact: false}
+    expect: [corroborate]     # agrees, but adds no weight
+
+  - id: A8
+    at: 2026-03-07T12:05:00Z
+    source: probe
+    text: "Probe eu-1, 12:00: server B prod reports Python 3.12."
+    claims:
+      - {entity: server-b, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         modality: observed, valid_from: 2026-03-07T12:00:00Z, start_exact: false}
+    expect: [corroborate]
+
+  - id: A9
+    at: 2026-03-07T12:06:00Z
+    source: probe2
+    text: "Probe eu-2, 12:00: server B prod reports Python 3.13."
+    claims:
+      - {entity: server-b, attribute: runtime.default_python, scope: {env: prod}, value: "3.13",
+         modality: observed, valid_from: 2026-03-07T12:00:00Z, start_exact: false}
+    expect: [defer]           # equal authority, same moment: dispute
+
+  - id: A10
+    at: 2026-03-08T09:00:00Z
+    source: deploy
+    text: "Deploy receipt #5120: server B prod default interpreter set to Python 3.13, effective 8 March."
+    claims:
+      - {entity: server-b, attribute: runtime.default_python, scope: {env: prod}, value: "3.13",
+         modality: observed, valid_from: 2026-03-08T00:00:00Z}
+    expect: [replace]         # settles the dispute from 8 March on
+
+queries:
+  - id: now
+    question: "What does server B production use on 9 March?"
+    entity: server-b
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-03-09T00:00:00Z
+    expect: {status: accepted, value: "3.13", support: [A10]}
+
+  - id: march-3
+    question: "What did it use on 3 March, and how strong is that?"
+    entity: server-b
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-03-03T00:00:00Z
+    expect: {status: accepted, value: "3.12", support: [A3, A4], explanation_contains: "corroborated"}
+
+  - id: dispute
+    question: "What did it use on 7 March in the afternoon?"
+    entity: server-b
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-03-07T15:00:00Z
+    expect: {status: disputed, values: ["3.12", "3.13"], support: [A8, A9]}
+
+final_status:
+  A1#1: unverified
+  A2#1: overruled
+  A5#1: overruled
+  A6#1: rejected
+  A7#1: corroborating
+  A8#1: disputed
+  A9#1: disputed

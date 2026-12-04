@@ -1,6 +1,56 @@
-# MemoryMesh research guide
+# MemoryMesh
 
-**Latest checkpoint 0.2 · 5 December 2026 · [Solution studies and reproducible experiments](docs/research/solutions/README.md)**
+Conflict-aware, time-aware long-term memory for AI agents. When new information arrives, MemoryMesh decides whether it should **replace, modify, coexist with or reject** what it already holds, and it keeps temporal validity, provenance, evidence strength, disputes, context and dependent conclusions. [Problem statement](docs/problem-statement.md)
+
+**Latest checkpoint 0.3 · 5 December 2026 · core engine** · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
+
+## Quick start
+
+Requires Docker and [uv](https://docs.astral.sh/uv/).
+
+```sh
+docker compose up -d                       # PostgreSQL 18 on 127.0.0.1:5433
+cd backend && uv sync
+uv run mm init                             # create the schema
+uv run mm replay ../scenarios/server-a.yaml   # decisions, answers and checks
+uv run pytest                              # 22 tests, including every decision rule
+```
+
+Ask questions of a replayed scenario:
+
+```sh
+uv run mm ask --tenant server-a server-a runtime.default_python --scope env=prod \
+    --at 2026-03-05T12:00Z --known-by 2026-03-07T23:59Z      # what we believed then: 3.12
+uv run mm ask --tenant server-a server-a runtime.default_python --scope env=prod \
+    --at 2026-03-05T12:00Z                                   # what we know now: 3.10
+uv run mm evolution --tenant server-a server-a runtime.default_python --scope env=prod --at 2026-03-05T12:00Z
+uv run mm log --tenant server-a
+```
+
+## What works at checkpoint 0.3
+
+- Seven explained decisions (record, corroborate, replace, modify, coexist, reject, defer) with 19 named rules, driven by a per-domain authority policy.
+- Bitemporal answers: what held at a time, and what MemoryMesh knew at a time. Every earlier answer stays reproducible.
+- Provenance: copies never count as independent confirmation, and amendments and retractions work even when they arrive before the original.
+- Context: environment-scoped facts, multi-valued facts, and questions about ambiguous context instead of guesses.
+- Derived conclusions recomputed when their premises change, including certain answers across unresolved disputes.
+- Order-independent, idempotent writes; a database constraint against two beliefs for one fact and time.
+
+Free-text extraction with Claude, the API and MCP server, and the web UI come next ([checkpoints](docs/architecture.md#9-checkpoints)).
+
+## Repository map
+
+| Path | Contents |
+|---|---|
+| [`docs/problem-statement.md`](docs/problem-statement.md) | The hackathon brief and where each requirement is implemented |
+| [`docs/architecture.md`](docs/architecture.md) | Design, semantics, guarantees, scale notes and roadmap |
+| [`docs/research/`](docs/research/problem-and-outcomes.md) | Research checkpoints 0.1 and 0.2 (below) |
+| [`backend/memorymesh/`](backend/memorymesh) | The engine: policy, timeline, adjudication, derivation, store, queries, CLI |
+| [`scenarios/`](scenarios) | Domain packs and replayable scenarios with expected decisions and answers |
+| [`backend/tests/`](backend/tests) | Engine, scenario and property tests |
+| [`backend/bench/smoke.py`](backend/bench/smoke.py) | Smoke measurement of write and read paths |
+
+## Research guide
 
 Checkpoint 0.1 (4 December 2026) defines the problem, challenges, intended outcomes and prior art. Checkpoint 0.2 compares storage, conflict decisions, search and cache repair, and includes a [protocol for testing at scale](docs/research/solutions/scale-protocol.md).
 

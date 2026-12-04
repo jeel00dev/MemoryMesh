@@ -1,0 +1,102 @@
+scenario: decisions-withdrawal
+title: "Withdrawal: a retracted receipt, dependent repair, and an amendment that arrives before its original"
+description: >
+  Server D production. A receipt is retracted, so the state it set and the build conclusion that
+  depended on it are repaired, while the earlier belief stays queryable. Later an amendment arrives
+  before the receipt it amends; the late original is recognised as already superseded.
+pack: fleet-ops
+sources:
+  inventory: {kind: inventory_scan, name: Fleet inventory}
+  deploy: {kind: deploy_receipt, name: Deploy system}
+
+events:
+  - id: W1
+    at: 2026-03-01T09:00:00Z
+    source: inventory
+    text: "Inventory: server D production default interpreter Python 3.10, effective 1 March."
+    claims:
+      - {entity: server-d, attribute: runtime.default_python, scope: {env: prod}, value: "3.10",
+         modality: observed, valid_from: 2026-03-01T00:00:00Z}
+    expect: [record]
+
+  - id: W2
+    at: 2026-03-04T09:00:00Z
+    source: deploy
+    text: "Deploy receipt #88: server D production moved to Python 3.12, effective 4 March."
+    claims:
+      - {entity: server-d, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         modality: observed, valid_from: 2026-03-04T00:00:00Z}
+    expect: [replace]
+
+  - id: W3
+    at: 2026-03-06T09:00:00Z
+    source: deploy
+    retracts: W2
+    text: "Receipt #88 was issued in error; the rollout was cancelled before it started."
+    expect: [modify]
+
+  - id: W5
+    at: 2026-03-10T09:00:00Z
+    source: deploy
+    amends: W4
+    text: "Amendment to receipt #91: server D production moved to Python 3.12 (not 3.11), effective 9 March."
+    claims:
+      - {entity: server-d, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         modality: observed, valid_from: 2026-03-09T00:00:00Z}
+    expect: [replace]
+
+  - id: W4
+    at: 2026-03-11T09:00:00Z
+    source: deploy
+    text: "Receipt #91 (delayed in the queue): server D production moved to Python 3.11, effective 9 March."
+    claims:
+      - {entity: server-d, attribute: runtime.default_python, scope: {env: prod}, value: "3.11",
+         modality: observed, valid_from: 2026-03-09T00:00:00Z}
+    expect: [reject]          # already superseded by W5
+
+queries:
+  - id: after-retraction
+    question: "What did production use on 5 March, as known now?"
+    entity: server-d
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-03-05T00:00:00Z
+    expect: {status: accepted, value: "3.10", support: [W1]}
+
+  - id: before-retraction
+    question: "What did MemoryMesh believe about 5 March on 5 March?"
+    entity: server-d
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-03-05T00:00:00Z
+    known_by: 2026-03-05T23:59:59Z
+    expect: {status: accepted, value: "3.12", support: [W2]}
+
+  - id: build-repaired
+    question: "Which wheel does the build select for 5 March, as known now?"
+    entity: server-d
+    attribute: build.wheel_tag
+    scope: {env: prod}
+    valid_at: 2026-03-05T00:00:00Z
+    expect: {status: accepted, value: cp310, support: [W1]}
+
+  - id: build-withdrawn-then
+    question: "And as known on 5 March?"
+    entity: server-d
+    attribute: build.wheel_tag
+    scope: {env: prod}
+    valid_at: 2026-03-05T00:00:00Z
+    known_by: 2026-03-05T23:59:59Z
+    expect: {status: unknown}
+
+  - id: after-amendment
+    question: "What does production use on 12 March?"
+    entity: server-d
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-03-12T00:00:00Z
+    expect: {status: accepted, value: "3.12", support: [W5]}
+
+final_status:
+  W2#1: retracted
+  W4#1: superseded

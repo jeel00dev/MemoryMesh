@@ -1,0 +1,53 @@
+scenario: brief-example
+title: "The brief's example: Server A migrates from Python 3.10 to 3.12"
+description: >
+  Exactly the two memories from the problem statement. The second must not be appended
+  as a competing fact: 3.10 becomes historically valid and 3.12 currently valid.
+pack: basic
+sources:
+  user: {kind: person, name: Operator}
+entities:
+  server-a: {type: server, name: Server A, aliases: ["Server A"]}
+
+events:
+  - id: M1
+    at: 2026-01-10T09:00:00Z
+    source: user
+    text: "Server A uses Python 3.10."
+    claims:
+      - {entity: Server A, attribute: runtime.python, value: "3.10"}
+    expect: [record]
+
+  - id: M2
+    at: 2026-02-20T09:00:00Z
+    source: user
+    text: "Server A migrated to Python 3.12."
+    claims:
+      - {entity: Server A, attribute: runtime.python, value: "3.12"}
+    expect: [replace]
+
+queries:
+  - id: now
+    question: "Which Python does Server A use now?"
+    entity: Server A
+    attribute: runtime.python
+    valid_at: 2026-03-01T00:00:00Z
+    expect: {status: accepted, value: "3.12", support: [M2]}
+
+  - id: january
+    question: "Which Python did Server A use in mid-January?"
+    entity: Server A
+    attribute: runtime.python
+    valid_at: 2026-01-15T00:00:00Z
+    expect: {status: accepted, value: "3.10", support: [M1]}
+
+  - id: before
+    question: "Which Python did Server A use on 1 January?"
+    entity: Server A
+    attribute: runtime.python
+    valid_at: 2026-01-01T00:00:00Z
+    expect: {status: unknown}
+
+final_status:
+  M1#1: accepted
+  M2#1: accepted

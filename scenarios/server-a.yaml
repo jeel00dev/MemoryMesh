@@ -1,0 +1,174 @@
+scenario: server-a
+title: "Server A: a late receipt, an amendment, a copied report and a probe dispute"
+description: >
+  The worked trace from the research (docs/research/problem-and-outcomes.md#worked-trace-for-server-a).
+  Times are UTC. Production on server A moves from Python 3.10 to 3.12; the receipt arrives late,
+  is copied into the wiki, is amended to a later date, and two equally trusted probes then disagree.
+pack: fleet-ops
+sources:
+  inventory: {kind: inventory_scan, name: Fleet inventory}
+  deploy: {kind: deploy_receipt, name: Deploy system}
+  jira: {kind: ticket, name: Change tickets}
+  wiki: {kind: wiki, name: Team wiki}
+  probe-eu1: {kind: runtime_probe, name: Runtime probe eu-1}
+  probe-eu2: {kind: runtime_probe, name: Runtime probe eu-2}
+entities:
+  server-a: {type: server, name: Server A, aliases: ["Server A", "srv-a"]}
+
+events:
+  - id: E1
+    at: 2026-03-01T09:00:00Z
+    source: inventory
+    text: "Inventory: production on server A uses Python 3.10 as its default interpreter, effective 1 March."
+    claims:
+      - {entity: server-a, attribute: runtime.default_python, scope: {env: prod}, value: "3.10",
+         modality: observed, valid_from: 2026-03-01T00:00:00Z}
+    expect: [record]
+
+  - id: E2
+    at: 2026-03-03T10:00:00Z
+    source: deploy
+    text: "Deploy receipt #4410: staging on server A switched its default interpreter to Python 3.12."
+    claims:
+      - {entity: server-a, attribute: runtime.default_python, scope: {env: staging}, value: "3.12",
+         modality: observed, valid_from: 2026-03-03T00:00:00Z}
+    expect: [coexist]
+
+  - id: E3
+    at: 2026-03-03T11:00:00Z
+    source: jira
+    text: "OPS-212: migrate production on server A to Python 3.12 on 5 March."
+    claims:
+      - {entity: server-a, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         modality: planned, valid_from: 2026-03-05T00:00:00Z}
+    expect: [coexist]
+
+  - id: E4
+    at: 2026-03-07T10:00:00Z
+    source: deploy
+    text: "Deploy receipt #4471: production on server A migrated to Python 3.12, effective 5 March."
+    claims:
+      - {entity: server-a, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         modality: observed, valid_from: 2026-03-05T00:00:00Z}
+    expect: [replace]
+
+  - id: E5
+    at: 2026-03-08T09:00:00Z
+    source: wiki
+    quotes: E4
+    text: "Wiki 'Server A runbook', quoting receipt #4471: production has used Python 3.12 since 5 March."
+    claims:
+      - {entity: server-a, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         modality: reported, valid_from: 2026-03-05T00:00:00Z}
+    expect: [corroborate]
+
+  - id: E6
+    at: 2026-03-09T09:00:00Z
+    source: deploy
+    amends: E4
+    text: "Amendment to receipt #4471: the production migration took effect on 6 March, not 5 March."
+    claims:
+      - {entity: server-a, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         modality: observed, valid_from: 2026-03-06T00:00:00Z}
+    expect: [modify]
+
+  - id: E7
+    at: 2026-03-10T12:01:00Z
+    source: probe-eu1
+    text: "Probe eu-1, 12:00: server A production reports Python 3.11."
+    claims:
+      - {entity: server-a, attribute: runtime.default_python, scope: {env: prod}, value: "3.11",
+         modality: observed, valid_from: 2026-03-10T12:00:00Z, start_exact: false}
+    expect: [replace]
+
+  - id: E8
+    at: 2026-03-10T12:02:00Z
+    source: probe-eu2
+    text: "Probe eu-2, 12:00: server A production reports Python 3.12."
+    claims:
+      - {entity: server-a, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         modality: observed, valid_from: 2026-03-10T12:00:00Z, start_exact: false}
+    expect: [defer]
+
+queries:
+  - id: Q1
+    question: "What was production using on 5 March, using evidence known by the end of 5 March?"
+    entity: server-a
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-03-05T12:00:00Z
+    known_by: 2026-03-05T23:59:59Z
+    expect: {status: accepted, value: "3.10", support: [E1]}
+
+  - id: Q2
+    question: "Same date, with evidence known by the end of 7 March?"
+    entity: server-a
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-03-05T12:00:00Z
+    known_by: 2026-03-07T23:59:59Z
+    expect: {status: accepted, value: "3.12", support: [E4]}
+
+  - id: Q3
+    question: "Same date, with evidence known by the end of 9 March?"
+    entity: server-a
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-03-05T12:00:00Z
+    known_by: 2026-03-09T23:59:59Z
+    expect: {status: accepted, value: "3.10", support: [E1]}
+
+  - id: Q4
+    question: "What did staging use on 6 March?"
+    entity: server-a
+    attribute: runtime.default_python
+    scope: {env: staging}
+    valid_at: 2026-03-06T12:00:00Z
+    expect: {status: accepted, value: "3.12", support: [E2]}
+
+  - id: Q5
+    question: "Which build does R1 justify for current production on 10 March?"
+    entity: server-a
+    attribute: build.wheel_tag
+    scope: {env: prod}
+    valid_at: 2026-03-10T13:00:00Z
+    expect: {status: unknown, explanation_contains: "disputed"}
+
+  - id: Q5-history
+    question: "Which build did R1 justify for 5 March, as known on 9 March?"
+    entity: server-a
+    attribute: build.wheel_tag
+    scope: {env: prod}
+    valid_at: 2026-03-05T12:00:00Z
+    known_by: 2026-03-09T23:59:59Z
+    expect: {status: accepted, value: cp310, support: [E1]}
+
+  - id: Q6
+    question: "What can be concluded for a date before E1?"
+    entity: server-a
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-02-28T12:00:00Z
+    expect: {status: unknown, explanation_contains: "earliest evidence"}
+
+  - id: Q7
+    question: "What does production use now (10 March, 13:00)?"
+    entity: server-a
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-03-10T13:00:00Z
+    expect: {status: disputed, values: ["3.11", "3.12"], support: [E7, E8]}
+
+  - id: Q8
+    question: "Which Python does Server A use on 6 March? (no environment given)"
+    entity: Server A
+    attribute: runtime.default_python
+    valid_at: 2026-03-06T12:00:00Z
+    expect: {contexts: 2}
+
+final_status:
+  E3#1: plan
+  E4#1: superseded
+  E5#1: superseded
+  E7#1: disputed
+  E8#1: disputed

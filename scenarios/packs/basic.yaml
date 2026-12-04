@@ -1,0 +1,14 @@
+# Domain pack for the brief's own two-line example: no context qualifiers, two kinds of source.
+pack: basic
+version: "2026-12-05.1"
+description: Minimal policy for "Server A uses Python 3.10" followed by "Server A migrated to Python 3.12".
+
+source_kinds:
+  person: {authority: 60, description: "Someone telling the agent"}
+  system: {authority: 90, description: "A system of record"}
+
+attributes:
+  runtime.python:
+    description: Python version a server uses
+    entity_type: server
+    change_min: 50
