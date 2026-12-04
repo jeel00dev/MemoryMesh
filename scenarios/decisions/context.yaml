@@ -25,15 +25,14 @@ events:
     text: "Inventory: server C production default interpreter Python 3.11; installed: 3.11."
     claims:
       - {entity: server-c, attribute: runtime.default_python, scope: {env: prod}, value: "3.11",
-         modality: observed, valid_from: 2026-03-02T00:00:00Z}
-      - {entity: server-c, attribute: runtime.installed_python, value: "3.11",
-         modality: observed, valid_from: 2026-03-02T00:00:00Z}
+         modality: observed}
+      - {entity: server-c, attribute: runtime.installed_python, value: "3.11", modality: observed}
     expect: [record, record]
 
   - id: C3
     at: 2026-03-03T09:00:00Z
     source: deploy
-    text: "Deploy receipt #6001: server C staging default interpreter set to Python 3.12."
+    text: "Deploy receipt #6001: server C staging default interpreter set to Python 3.12, effective 3 March."
     claims:
       - {entity: server-c, attribute: runtime.default_python, scope: {env: staging}, value: "3.12",
          modality: observed, valid_from: 2026-03-03T00:00:00Z}
@@ -44,8 +43,7 @@ events:
     source: inventory
     text: "Inventory: Python 3.12 is now also installed on server C."
     claims:
-      - {entity: server-c, attribute: runtime.installed_python, value: "3.12",
-         modality: observed, valid_from: 2026-03-04T00:00:00Z}
+      - {entity: server-c, attribute: runtime.installed_python, value: "3.12", modality: observed}
     expect: [coexist]         # installed versions are a set
 
   - id: C5
@@ -54,7 +52,7 @@ events:
     text: "Inventory: Python 3.11 was uninstalled from server C."
     claims:
       - {entity: server-c, attribute: runtime.installed_python, value: "3.11", present: false,
-         modality: observed, valid_from: 2026-03-06T00:00:00Z}
+         modality: observed}
     expect: [replace]
 
 queries:

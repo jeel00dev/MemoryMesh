@@ -24,7 +24,7 @@ events:
     expect: [defer]          # unverified: too little authority to establish anything
 
   - id: A2
-    at: 2026-03-02T10:00:30Z
+    at: 2026-03-02T10:00:00Z
     source: chat
     text: "Priya in #ops: server B prod is on Python 3.11."
     claims:

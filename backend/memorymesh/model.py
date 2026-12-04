@@ -129,6 +129,7 @@ class Claim:
     evidence: str | None = None
     status: ClaimStatus | None = None
     status_reason: str | None = None
+    extractor: str = "structured"  # or "llm:<model>@<prompt version>"
 
     @property
     def anchor(self) -> datetime | None:

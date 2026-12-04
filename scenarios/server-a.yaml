@@ -28,7 +28,7 @@ events:
   - id: E2
     at: 2026-03-03T10:00:00Z
     source: deploy
-    text: "Deploy receipt #4410: staging on server A switched its default interpreter to Python 3.12."
+    text: "Deploy receipt #4410: staging on server A switched its default interpreter to Python 3.12, effective 3 March."
     claims:
       - {entity: server-a, attribute: runtime.default_python, scope: {env: staging}, value: "3.12",
          modality: observed, valid_from: 2026-03-03T00:00:00Z}
@@ -66,7 +66,7 @@ events:
     at: 2026-03-09T09:00:00Z
     source: deploy
     amends: E4
-    text: "Amendment to receipt #4471: the production migration took effect on 6 March, not 5 March."
+    text: "Amendment to receipt #4471: production on server A moved to Python 3.12 on 6 March, not 5 March as first stated."
     claims:
       - {entity: server-a, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
          modality: observed, valid_from: 2026-03-06T00:00:00Z}

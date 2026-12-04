@@ -46,6 +46,7 @@ class ObservationIn(BaseModel):
     amends: str | None = None  # this observation replaces an earlier one from the same source
     retracts: str | None = None  # this observation withdraws an earlier one from the same source
     claims: list[ClaimIn] = Field(default_factory=list)
+    extractor: str = "structured"  # how the claims were obtained
 
     @field_validator("recorded_at", "reported_at")
     @classmethod

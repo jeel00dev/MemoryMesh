@@ -26,3 +26,6 @@ frontend/dist/
 # Local run artifacts
 bench/results/raw/
 *.log
+
+# Local model files
+models/

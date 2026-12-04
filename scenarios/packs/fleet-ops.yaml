@@ -45,3 +45,38 @@ derivations:
     target: build.wheel_tag
     premise: runtime.default_python
     map: {"3.10": cp310}
+
+# How free text maps onto these attributes. Examples are deliberately unlike the scenario texts.
+extraction:
+  entity_hint: the server name exactly as written, for example "server A" or "db-07"
+  scope_values:
+    env:
+      prod: [production, prd, live]
+      staging: [stage, stg, pre-prod, preprod]
+  value_hints:
+    runtime.default_python: the Python version number only, for example "3.12"
+    runtime.installed_python: the Python version number only, for example "3.11"
+  hints:
+    - The default interpreter of an environment is runtime.default_python; versions merely installed on a machine are runtime.installed_python.
+    - A ticket or message that schedules or intends a change is planned, not observed.
+  examples:
+    - source_kind: deploy_receipt
+      text: "Receipt #9001: billing-02 production default interpreter set to Python 3.13, effective 2 April."
+      facts:
+        - {entity: billing-02, attribute: runtime.default_python, value: "3.13", env: prod, present: true,
+           modality: observed, when: "2 April", when_kind: effective,
+           quote: "billing-02 production default interpreter set to Python 3.13"}
+    - source_kind: runtime_probe
+      text: "Probe us-3 at 08:15: db-07 staging reports Python 3.9. Python 3.11 is also installed."
+      facts:
+        - {entity: db-07, attribute: runtime.default_python, value: "3.9", env: staging, present: true,
+           modality: observed, when: "08:15", when_kind: observed, quote: "db-07 staging reports Python 3.9"}
+        - {entity: db-07, attribute: runtime.installed_python, value: "3.11", env: "", present: true,
+           modality: observed, when: "08:15", when_kind: observed, quote: "Python 3.11 is also installed"}
+    - source_kind: chat
+      text: "Ravi: we'll probably move cache-1 to 3.14 next sprint, and I removed 3.8 from it yesterday."
+      facts:
+        - {entity: cache-1, attribute: runtime.default_python, value: "3.14", env: "", present: true,
+           modality: planned, when: "next sprint", when_kind: none, quote: "move cache-1 to 3.14 next sprint"}
+        - {entity: cache-1, attribute: runtime.installed_python, value: "3.8", env: "", present: false,
+           modality: reported, when: "yesterday", when_kind: effective, quote: "I removed 3.8 from it yesterday"}

@@ -199,6 +199,98 @@ def cmd_db(args) -> int:
     return 0
 
 
+def _extractor(store: Store, pack):
+    from .extract import Extractor
+    from .llm import LocalLLM
+
+    return Extractor(LocalLLM(), pack, cache=store)
+
+
+def _show_extraction(extraction) -> None:
+    origin = "cache" if extraction.cached else f"model, {extraction.latency_ms / 1000:.1f} s"
+    console.print(f"[dim]{extraction.extractor} ({origin}; {extraction.prompt_tokens} prompt + "
+                  f"{extraction.completion_tokens} output tokens)[/]")
+    for c in extraction.claims:
+        scope = ", ".join(f"{k}={v}" for k, v in c.scope.items())
+        when = fmt_time(c.valid_from) + (" (effective)" if c.start_exact else " (observed)") if c.valid_from else "time of report"
+        console.print(Text(f"  + {c.entity} · {c.attribute}{f' [{scope}]' if scope else ''} = {c.value}"
+                           f"{'' if c.present else ' (removed)'} · {c.modality.value} · {when}", style="green"))
+        console.print(Text(f'      "{c.evidence}"', style="dim"))
+    for d in extraction.dropped:
+        console.print(Text(f"  − dropped: {d.reason}: {d.fact.get('quote', '')!r}", style="yellow"))
+    if not extraction.claims and not extraction.dropped:
+        console.print("  (no facts for this domain)")
+
+
+def cmd_extract(args) -> int:
+    store = Store(connect())
+    extractor = _extractor(store, _packs()[args.pack])
+    reference = _when(args.reference) or datetime.now().astimezone()
+    _show_extraction(extractor.extract(args.text, source_kind=args.source_kind, reference=reference))
+    return 0
+
+
+def cmd_ingest_text(args) -> int:
+    store, engine, _ = _open()
+    extractor = _extractor(store, engine.pack_for(args.tenant))
+    result, extraction = engine.ingest_text(args.tenant, extractor, source=args.source, text=args.text,
+                                            recorded_at=_when(args.at), reported_at=_when(args.reported_at))
+    _show_extraction(extraction)
+    for d in result.decisions:
+        console.print(Text(d.action.value.upper(), style=f"bold {COLORS[d.action.value]}"), Text(d.reason))
+        for a in d.affected:
+            console.print(Text(f"    ↳ {a.observation_id}: {a.before} → {a.after}", style="dim"))
+        for effect in d.effects:
+            console.print(Text(f"    ⟶ {effect}", style="italic cyan"))
+    if result.duplicate_of:
+        console.print(f"duplicate of {result.duplicate_of}; nothing changed")
+    return 0
+
+
+def cmd_eval_extract(args) -> int:
+    from .evaluate import evaluate, summarise
+
+    store, engine, memory = _open()
+    files = args.files or [*sorted((ROOT / "scenarios").glob("*.yaml")),
+                           *sorted((ROOT / "scenarios" / "decisions").glob("*.yaml"))]
+    reports = []
+    table = Table(title="Free-text extraction against hand-written claims", expand=True)
+    for column in ("Scenario", "Exact claims", "Recall", "Precision", "Field errors", "Same decisions",
+                   "Answers", "Model calls"):
+        table.add_column(column)
+    for path in files:
+        scenario = load_scenario(path)
+        extractor = _extractor(store, engine.packs[scenario.pack])
+        if args.no_cache:
+            extractor.cache = None
+        report = evaluate(engine, memory, extractor, scenario, tenant=f"eval-{scenario.scenario}")
+        reports.append(report)
+        table.add_row(scenario.scenario, f"{report.exact}/{report.gold_claims}",
+                      f"{report.matched}/{report.gold_claims}", f"{report.matched}/{report.predicted_claims}",
+                      ", ".join(f"{k} {v}" for k, v in report.field_errors.items()) or "-",
+                      f"{report.decisions_same}/{report.decision_events}",
+                      f"{report.queries_passed}/{report.queries}",
+                      f"{report.extractions - report.cached} (+{report.cached} cached)")
+        if args.details:
+            for check in report.checks:
+                console.print(Text(f"{scenario.scenario} {check.event}: {', '.join(check.problems)}\n"
+                                   f"   gold {check.gold}\n   got  {check.got}", style="yellow"))
+            for event, d in report.dropped:
+                console.print(Text(f"{scenario.scenario} {event}: dropped ({d.reason}) {d.fact}", style="dim"))
+            for line in report.decision_diffs + report.query_problems:
+                console.print(Text(f"{scenario.scenario} {line}", style="red"))
+    console.print(table)
+    summary = summarise(reports)
+    console.print(summary)
+    if args.save:
+        out = ROOT / "bench" / "results"
+        out.mkdir(parents=True, exist_ok=True)
+        target = out / f"extraction-{datetime.now():%Y%m%d-%H%M%S}.json"
+        target.write_text(json.dumps(summary, indent=2))
+        console.print(f"saved {target}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mm", description="MemoryMesh command line")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -236,6 +328,28 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("log", help="decision log of a tenant")
     p.add_argument("--tenant", required=True)
     p.set_defaults(func=cmd_log)
+
+    p = sub.add_parser("extract", help="show the facts the local model extracts from a message")
+    p.add_argument("text")
+    p.add_argument("--pack", default="fleet-ops")
+    p.add_argument("--source-kind", default="chat")
+    p.add_argument("--reference", help="time the message was written (ISO 8601); default now")
+    p.set_defaults(func=cmd_extract)
+
+    p = sub.add_parser("ingest-text", help="extract facts from a message and add them to memory")
+    p.add_argument("--tenant", required=True)
+    p.add_argument("--source", required=True, help="source id registered for the tenant")
+    p.add_argument("--at", help="recorded time (ISO 8601); default now")
+    p.add_argument("--reported-at")
+    p.add_argument("text")
+    p.set_defaults(func=cmd_ingest_text)
+
+    p = sub.add_parser("eval-extract", help="measure extraction against the hand-written scenarios")
+    p.add_argument("files", nargs="*")
+    p.add_argument("--no-cache", action="store_true", help="call the model even for cached texts")
+    p.add_argument("--details", action="store_true")
+    p.add_argument("--save", action="store_true", help="write the summary to bench/results/")
+    p.set_defaults(func=cmd_eval_extract)
 
     args = parser.parse_args(argv)
     return args.func(args)

@@ -12,3 +12,19 @@ attributes:
     description: Python version a server uses
     entity_type: server
     change_min: 50
+
+extraction:
+  entity_hint: the server name exactly as written, for example "Server Z"
+  value_hints:
+    runtime.python: the Python version number only, for example "3.9"
+  examples:
+    - source_kind: person
+      text: "Server Z runs Python 3.9."
+      facts:
+        - {entity: Server Z, attribute: runtime.python, value: "3.9", present: true, modality: reported,
+           when: "", when_kind: none, quote: "Server Z runs Python 3.9"}
+    - source_kind: person
+      text: "Server Q was upgraded to Python 3.11 on 3 May."
+      facts:
+        - {entity: Server Q, attribute: runtime.python, value: "3.11", present: true, modality: reported,
+           when: "3 May", when_kind: effective, quote: "Server Q was upgraded to Python 3.11"}

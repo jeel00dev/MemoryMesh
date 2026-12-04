@@ -1,0 +1,113 @@
+scenario: heldout-extraction
+title: "Held-out messages for measuring extraction (never used to tune the prompt)"
+description: >
+  Written before the model was first run, with phrasing unlike the development scenarios and the prompt
+  examples. Gold claims follow the conventions in docs/architecture.md#8: no time in the text means the
+  time of the report (not exact); an observation time is not exact; an effective or event time is exact.
+pack: fleet-ops
+sources:
+  chat: {kind: chat, name: "#ops chat"}
+  deploy: {kind: deploy_receipt, name: Deploy system}
+  jira: {kind: ticket, name: Change tickets}
+  inventory: {kind: inventory_scan, name: Fleet inventory}
+  probe: {kind: runtime_probe, name: Runtime probe eu-2}
+  wiki: {kind: wiki, name: Team wiki}
+
+events:
+  - id: H1
+    at: 2026-04-10T09:00:00Z
+    source: chat
+    text: "FYI api-gw-3 prod is running python 3.11 now"
+    claims:
+      - {entity: api-gw-3, attribute: runtime.default_python, scope: {env: prod}, value: "3.11", modality: reported}
+
+  - id: H2
+    at: 2026-04-10T10:00:00Z
+    source: deploy
+    text: "Rollout 7781 complete: payments-1 staging default interpreter is now Python 3.13 (effective 2026-04-02 14:00 UTC)."
+    claims:
+      - {entity: payments-1, attribute: runtime.default_python, scope: {env: staging}, value: "3.13",
+         modality: observed, valid_from: 2026-04-02T14:00:00Z, start_exact: true}
+
+  - id: H3
+    at: 2026-04-10T11:00:00Z
+    source: jira
+    text: "CHG-4410: upgrade search-2 production to Python 3.12 during the 18 April maintenance window."
+    claims:
+      - {entity: search-2, attribute: runtime.default_python, scope: {env: prod}, value: "3.12",
+         modality: planned, valid_from: 2026-04-18T00:00:00Z, start_exact: true}
+
+  - id: H4
+    at: 2026-04-11T02:05:00Z
+    source: inventory
+    text: "Nightly scan 02:00 - worker-9: installed Pythons 3.10 and 3.12; production default is 3.12."
+    claims:
+      - {entity: worker-9, attribute: runtime.installed_python, value: "3.10", modality: observed,
+         valid_from: 2026-04-11T02:00:00Z, start_exact: false}
+      - {entity: worker-9, attribute: runtime.installed_python, value: "3.12", modality: observed,
+         valid_from: 2026-04-11T02:00:00Z, start_exact: false}
+      - {entity: worker-9, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed,
+         valid_from: 2026-04-11T02:00:00Z, start_exact: false}
+
+  - id: H5
+    at: 2026-04-11T15:00:00Z
+    source: chat
+    text: "heads up: we removed python 3.9 from worker-9 yesterday"
+    claims:
+      - {entity: worker-9, attribute: runtime.installed_python, value: "3.9", present: false, modality: reported,
+         valid_from: 2026-04-10T00:00:00Z, start_exact: true}
+
+  - id: H6
+    at: 2026-04-12T16:41:00Z
+    source: probe
+    text: "probe eu-2 @ 16:40: auth-svc (production) default python = 3.10"
+    claims:
+      - {entity: auth-svc, attribute: runtime.default_python, scope: {env: prod}, value: "3.10", modality: observed,
+         valid_from: 2026-04-12T16:40:00Z, start_exact: false}
+
+  - id: H7
+    at: 2026-04-12T17:00:00Z
+    source: wiki
+    text: "Wiki page 'Data platform': analytics-db runs Python 3.8 in staging."
+    claims:
+      - {entity: analytics-db, attribute: runtime.default_python, scope: {env: staging}, value: "3.8",
+         modality: reported}
+
+  - id: H8
+    at: 2026-04-13T09:00:00Z
+    source: chat
+    text: "if the canary passes we might switch billing-02 prod to 3.14"
+    claims:
+      - {entity: billing-02, attribute: runtime.default_python, scope: {env: prod}, value: "3.14",
+         modality: hypothetical}
+
+  - id: H9
+    at: 2026-04-13T10:00:00Z
+    source: chat
+    text: "Correction: cache-3 production is on Python 3.11, not 3.12 as I said earlier."
+    claims:
+      - {entity: cache-3, attribute: runtime.default_python, scope: {env: prod}, value: "3.11", modality: reported}
+
+  - id: H10
+    at: 2026-04-13T11:00:00Z
+    source: chat
+    text: "Lunch at 1pm? Also the deploy dashboard is slow today."
+    claims: []
+
+  - id: H11
+    at: 2026-04-14T09:00:00Z
+    source: deploy
+    text: "Receipt #8123 for edge-5: production switched to Python 3.12 on 9 April; staging stays on 3.11."
+    claims:
+      - {entity: edge-5, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed,
+         valid_from: 2026-04-09T00:00:00Z, start_exact: true}
+      - {entity: edge-5, attribute: runtime.default_python, scope: {env: staging}, value: "3.11",
+         modality: observed}
+
+  - id: H12
+    at: 2026-04-14T10:00:00Z
+    source: inventory
+    text: "Inventory for batch-4 at 09:55: default interpreter in prd is Python 3.10.12."
+    claims:
+      - {entity: batch-4, attribute: runtime.default_python, scope: {env: prod}, value: "3.10.12",
+         modality: observed, valid_from: 2026-04-14T09:55:00Z, start_exact: false}

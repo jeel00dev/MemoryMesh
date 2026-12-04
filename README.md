@@ -2,7 +2,7 @@
 
 Conflict-aware, time-aware long-term memory for AI agents. When new information arrives, MemoryMesh decides whether it should **replace, modify, coexist with or reject** what it already holds, and it keeps temporal validity, provenance, evidence strength, disputes, context and dependent conclusions. [Problem statement](docs/problem-statement.md)
 
-**Latest checkpoint 0.3 · 5 December 2026 · core engine** · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
+**Latest checkpoint 0.4 · 5 December 2026 · free text with a local 4B model** · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
 ## Quick start
 
@@ -27,7 +27,21 @@ uv run mm evolution --tenant server-a server-a runtime.default_python --scope en
 uv run mm log --tenant server-a
 ```
 
-## What works at checkpoint 0.3
+### Free text with a local model (CPU only)
+
+MemoryMesh reads plain-English evidence with a local [Qwen3.5-4B](https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF) served by [llama.cpp](https://github.com/ggml-org/llama.cpp). The script hides every GPU from llama.cpp, so the model runs in system RAM and never competes with rendering.
+
+```sh
+mkdir -p models && curl -fL -o models/Qwen_Qwen3.5-4B-IQ4_XS.gguf \
+  https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF/resolve/main/Qwen_Qwen3.5-4B-IQ4_XS.gguf
+scripts/llm-server.sh &                    # LLAMA_SERVER=/path/to/llama-server if not in ~/Projects/llama.cpp
+cd backend
+uv run mm extract "Probe eu-1, 12:00: server A production reports Python 3.11." --source-kind runtime_probe
+uv run mm ingest-text --tenant server-a --source probe-eu1 "server A prod default is Python 3.12 again"
+uv run mm eval-extract --details           # measured agreement with the hand-written scenarios
+```
+
+## What works now
 
 - Seven explained decisions (record, corroborate, replace, modify, coexist, reject, defer) with 19 named rules, driven by a per-domain authority policy.
 - Bitemporal answers: what held at a time, and what MemoryMesh knew at a time. Every earlier answer stays reproducible.
@@ -36,7 +50,9 @@ uv run mm log --tenant server-a
 - Derived conclusions recomputed when their premises change, including certain answers across unresolved disputes.
 - Order-independent, idempotent writes; a database constraint against two beliefs for one fact and time.
 
-Free-text extraction with Claude, the API and MCP server, and the web UI come next ([checkpoints](docs/architecture.md#9-checkpoints)).
+- Free-text evidence read by a local 4B model on the CPU. Output is constrained to the domain's schema; any fact whose quote isn't in the message is dropped; dates are resolved in code; results are cached. The model reads, and only the engine decides.
+
+The API and MCP server, the web UI and the flagship fleet-operations demo come next ([checkpoints](docs/architecture.md#9-checkpoints)).
 
 ## Repository map
 
@@ -46,7 +62,8 @@ Free-text extraction with Claude, the API and MCP server, and the web UI come ne
 | [`docs/architecture.md`](docs/architecture.md) | Design, semantics, guarantees, scale notes and roadmap |
 | [`docs/research/`](docs/research/problem-and-outcomes.md) | Research checkpoints 0.1 and 0.2 (below) |
 | [`backend/memorymesh/`](backend/memorymesh) | The engine: policy, timeline, adjudication, derivation, store, queries, CLI |
-| [`scenarios/`](scenarios) | Domain packs and replayable scenarios with expected decisions and answers |
+| [`scenarios/`](scenarios) | Domain packs and replayable scenarios with expected decisions and answers; [`heldout/`](scenarios/heldout) messages never used to tune the prompt |
+| [`scripts/llm-server.sh`](scripts/llm-server.sh) | Starts the local model server, CPU only by default |
 | [`backend/tests/`](backend/tests) | Engine, scenario and property tests |
 | [`backend/bench/smoke.py`](backend/bench/smoke.py) | Smoke measurement of write and read paths |
 

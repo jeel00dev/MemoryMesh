@@ -67,6 +67,26 @@ class Derivation(BaseModel):
     map: dict[str, Any]
 
 
+class ExtractionExample(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_kind: str
+    text: str
+    facts: list[dict[str, Any]]
+
+
+class ExtractionSpec(BaseModel):
+    """How free text in this domain maps onto the pack's attributes (used by the language model)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entity_hint: str = "the name of the thing the fact is about, exactly as written"
+    scope_values: dict[str, dict[str, list[str]]] = {}  # dimension -> canonical value -> synonyms
+    value_hints: dict[str, str] = {}  # attribute -> what the value looks like
+    hints: list[str] = []
+    examples: list[ExtractionExample] = []
+
+
 class DomainPack(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -76,6 +96,7 @@ class DomainPack(BaseModel):
     source_kinds: dict[str, SourceKind]
     attributes: dict[str, AttributeSpec]
     derivations: list[Derivation] = []
+    extraction: ExtractionSpec = ExtractionSpec()
 
     @model_validator(mode="after")
     def _check(self) -> DomainPack:

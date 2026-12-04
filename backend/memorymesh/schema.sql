@@ -144,3 +144,15 @@ CREATE TABLE IF NOT EXISTS belief (
 );
 -- Current-state queries across many entities ("which servers run 3.10 in prod now?").
 CREATE INDEX IF NOT EXISTS belief_current ON belief (tenant, attribute, scope_key) WHERE upper_inf(known);
+
+-- Model outputs keyed by (extractor, prompt version, policy, source kind, text): replays are free and identical.
+CREATE TABLE IF NOT EXISTS extraction_cache (
+    key               text PRIMARY KEY,
+    model             text NOT NULL,
+    prompt_version    text NOT NULL,
+    output            jsonb NOT NULL,
+    prompt_tokens     integer,
+    completion_tokens integer,
+    latency_ms        double precision,
+    created_at        timestamptz NOT NULL DEFAULT now()
+);

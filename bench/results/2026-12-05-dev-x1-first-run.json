@@ -1,0 +1,17 @@
+{
+  "claims_exact": "22/30",
+  "claim_recall": "29/30",
+  "claim_precision": "29/29",
+  "field_errors": {
+    "time": 7,
+    "exact": 6
+  },
+  "same_decisions": "29/30",
+  "answers_correct": "24/24",
+  "model_calls": 27,
+  "latency_ms_p50": 23118,
+  "latency_ms_max": 67690,
+  "prompt_tokens": 26239,
+  "completion_tokens": 2135,
+  "at": "2026-12-05T03:09:04"
+}

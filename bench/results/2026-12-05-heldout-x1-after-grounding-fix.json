@@ -1,0 +1,18 @@
+{
+  "claims_exact": "12/14",
+  "claim_recall": "14/14",
+  "claim_precision": "14/14",
+  "field_errors": {
+    "modality": 1,
+    "time": 1,
+    "exact": 1
+  },
+  "same_decisions": "12/12",
+  "answers_correct": "0/0",
+  "model_calls": 0,
+  "latency_ms_p50": null,
+  "latency_ms_max": null,
+  "prompt_tokens": 0,
+  "completion_tokens": 0,
+  "at": "2026-12-05T05:16:19"
+}

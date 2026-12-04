@@ -14,6 +14,7 @@ written in parallel while two writes to the same key can never race.
 
 from __future__ import annotations
 
+import difflib
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ from typing import Any
 
 from .adjudicate import classify, fmt_time, show_interval, status_changes
 from .derive import derive
+from .extract import Extraction, Extractor, slugify
 from .inputs import ClaimIn, ObservationIn
 from .model import Action, Claim, ClaimStatus, Decision, Interval, Key, StatusChange, Timeline
 from .policy import AttributeSpec, DomainPack, PolicyError
@@ -270,8 +272,41 @@ class Engine:
             quotes_observation=obs.quotes,
             amends_observation=obs.amends,
             evidence=ci.evidence,
+            extractor=obs.extractor,
         )
         return claim, dict(ci.scope), missing
+
+    # ------------------------------------------------------------- free text
+    def resolve_mention(self, tenant: str, mention: str) -> str:
+        """Map a name as written ("Server A", "srv-a") to an entity id; unknown names become new ids."""
+        entity, exists = self.store.lookup_entity(tenant, mention)
+        if exists:
+            return entity
+        slug = slugify(mention)
+        entity, exists = self.store.lookup_entity(tenant, slug)
+        if exists:
+            return entity
+        by_slug = {slugify(name): entity_id for name, entity_id in self.store.entity_names(tenant)}
+        close = difflib.get_close_matches(slug, list(by_slug), n=1, cutoff=0.88)
+        return by_slug[close[0]] if close else slug
+
+    def ingest_text(self, tenant: str, extractor: Extractor, *, source: str, text: str,
+                    recorded_at: datetime | None = None, reported_at: datetime | None = None, id: str | None = None,
+                    external_id: str | None = None, quotes: str | None = None, amends: str | None = None,
+                    retracts: str | None = None) -> tuple[IngestResult, Extraction]:
+        """Extract claims from free text with the local model, then ingest them like any other evidence."""
+        if extractor.pack.pack != self.pack_for(tenant).pack:
+            raise PolicyError(f"extractor uses pack {extractor.pack.pack}, tenant uses {self.pack_for(tenant).pack}")
+        kind = self._source(self.store, tenant, source)["kind"]
+        reference = reported_at or recorded_at or datetime.now(timezone.utc)
+        extraction = extractor.extract(text, source_kind=kind, reference=reference,
+                                       resolve=lambda mention: self.resolve_mention(tenant, mention))
+        observation = ObservationIn(
+            id=id, source=source, external_id=external_id, text=text, recorded_at=recorded_at,
+            reported_at=reported_at, quotes=quotes, amends=amends, retracts=retracts, claims=extraction.claims,
+            extractor=extraction.extractor,
+        )
+        return self.ingest(tenant, observation), extraction
 
     def _neighbours(self, tx: Store, tenant: str, claim: Claim, spec: AttributeSpec) -> list[tuple[str, Any]]:
         """Values of the same entity and attribute in other contexts (or other members) at the claim's time."""

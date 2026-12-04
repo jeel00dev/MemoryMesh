@@ -49,6 +49,7 @@ def _claim(row: dict[str, Any]) -> Claim:
         evidence=row["evidence"],
         status=ClaimStatus(row["status"]) if row["status"] != "pending" else None,
         status_reason=row["status_reason"],
+        extractor=row["extractor"],
     )
 
 
@@ -156,6 +157,29 @@ class Store:
     def resolve_entity(self, tenant: str, name: str) -> str:
         return self.lookup_entity(tenant, name)[0]
 
+    def entity_names(self, tenant: str) -> list[tuple[str, str]]:
+        """Every (name, entity id) pair: ids, display names and aliases."""
+        rows = self.conn.execute(
+            """SELECT id AS name, id FROM entity WHERE tenant = %(t)s
+               UNION SELECT name, id FROM entity WHERE tenant = %(t)s AND name IS NOT NULL
+               UNION SELECT alias, entity_id FROM entity_alias WHERE tenant = %(t)s""",
+            {"t": tenant},
+        ).fetchall()
+        return [(r["name"], r["id"]) for r in rows]
+
+    # ------------------------------------------------------ extraction cache
+    def get_extraction(self, key: str) -> dict[str, Any] | None:
+        return self.conn.execute("SELECT * FROM extraction_cache WHERE key = %s", (key,)).fetchone()
+
+    def put_extraction(self, key: str, model: str, prompt_version: str, output: dict[str, Any],
+                       prompt_tokens: int, completion_tokens: int, latency_ms: float) -> None:
+        self.conn.execute(
+            """INSERT INTO extraction_cache (key, model, prompt_version, output, prompt_tokens, completion_tokens,
+                                             latency_ms)
+               VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (key) DO NOTHING""",
+            (key, model, prompt_version, Jsonb(output), prompt_tokens, completion_tokens, latency_ms),
+        )
+
     # ---------------------------------------------------------- observations
     def find_duplicate(self, tenant: str, obs_id: str | None, source_id: str, external_id: str | None,
                        content_hash: str) -> str | None:
@@ -211,12 +235,13 @@ class Store:
             """INSERT INTO claim (tenant, id, observation_id, source_id, source_kind, entity_id, attribute, scope,
                                   scope_key, member, value, modality, valid_from, valid_to, start_exact, authority,
                                   recorded_at, quotes_observation, amends_observation, superseded_by, retracted_by,
-                                  evidence, status, status_reason)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                  evidence, extractor, status, status_reason)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                       %s)""",
             (tenant, c.id, c.observation_id, c.source_id, c.source_kind, c.key.entity, c.key.attribute, Jsonb(scope),
              c.key.scope_key, c.key.member, Jsonb(c.value), c.modality.value, c.valid_from, c.valid_to,
              c.start_exact, c.authority, c.recorded_at, c.quotes_observation, c.amends_observation,
-             c.superseded_by, c.retracted_by, c.evidence, c.status.value if c.status else "pending",
+             c.superseded_by, c.retracted_by, c.evidence, c.extractor, c.status.value if c.status else "pending",
              c.status_reason or ""),
         )
 

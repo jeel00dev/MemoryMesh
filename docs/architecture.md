@@ -2,7 +2,7 @@
 
 [Project README](../README.md) · [Problem statement](problem-statement.md) · [Research](research/problem-and-outcomes.md) · [Solution studies](research/solutions/README.md)
 
-**Checkpoint 0.3 · 5 December 2026.** The core engine is implemented and tested without any language model: typed evidence in, explained decisions out, bitemporal answers with provenance. Claude-based extraction, the API and MCP server, and the web UI are the next checkpoints.
+**Checkpoint 0.4 · 5 December 2026.** The core engine (0.3) turns typed evidence into explained decisions and bitemporal answers with provenance, with no language model involved. Checkpoint 0.4 adds free-text input. A local 4B model runs on the CPU only, so no API key is needed and no text leaves the machine. The API and MCP server and the web UI are next.
 
 ## 1. What MemoryMesh does
 
@@ -26,8 +26,8 @@ The design principle is **language model at the edges, deterministic core**. A m
 WRITE  (one transaction per observation; serialised per key, parallel across keys)
   observation (receipt · chat · ticket · wiki · probe · API event)
    → observation log     immutable, idempotent (id, producer event id, content hash)
-   → typed claims        structured sources: as sent       | free text: Claude extraction (0.4)
-   → resolve entity      alias table                       | fuzzy match + Claude tie-break (0.4)
+   → typed claims        structured sources: as sent       | free text: local 4B model + guards (0.4)
+   → resolve entity      id, alias, slug and fuzzy match against known entities
    → recompute key       timeline = f(all claims for the key, domain policy)   [timeline.py]
    → decide              classify the change, rule id + reason                  [adjudicate.py]
    → persist             claim statuses, bitemporal beliefs, decisions, derived conclusions
@@ -35,7 +35,7 @@ WRITE  (one transaction per observation; serialised per key, parallel across key
 READ   (index lookups; no language model on the structured path)
   (entity, attribute, context, valid_at, known_by)
    → belief row → value | dispute | unknown, with interval, evidence chain, strength, plans
-  free-text question → typed query (Claude, 0.4) · REST + MCP (0.5) · UI: graph, two time sliders (0.5)
+  REST + MCP (0.5) · UI: graph, two time sliders (0.5) · free-text questions → typed query (planned)
 ```
 
 | Module | Responsibility |
@@ -47,6 +47,8 @@ READ   (index lookups; no language model on the structured path)
 | `engine.py` | Write path and transaction boundaries |
 | `query.py` | Read path: answers, timelines, belief evolution, fleet queries, explanations |
 | `store.py`, `schema.sql` | All SQL; bitemporal belief table |
+| `extract.py`, `llm.py`, `timeparse.py` | Free text → typed claims: prompt and schema from the domain pack, local model client, deterministic guards, date resolution |
+| `evaluate.py` | Extraction measured against hand-written claims, decisions and answers |
 | `scenario.py`, `cli.py` | Replayable scenarios with expected outcomes; the `mm` command |
 
 ## 4. Data model
@@ -160,16 +162,40 @@ The engine logic is cheap; the cost is I/O orchestration. The levers, in order, 
 
 The [scale protocol](research/solutions/scale-protocol.md) defines the 100k / 1M / 10M-version runs and the baselines.
 
-## 8. Where Claude fits (checkpoint 0.4)
+## 8. The language model at the edges (checkpoint 0.4)
 
-| Step | Model role | Guard |
+**Local and CPU-only, with no API key.** [Qwen3.5-4B](https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF) (IQ4_XS quantization, 2.67 GB, Apache-2.0) runs under llama.cpp's `llama-server` (`scripts/llm-server.sh`). Every GPU device is hidden from llama.cpp and no layer is offloaded, so the model never competes with rendering; `MEMORYMESH_LLM_GPU=1` offloads it later. This was verified on 5 December 2026: llama.cpp reported *"no usable GPU found"*, and the RX 5600's VRAM stayed at 1,784–1,785 MiB while the model loaded. No text leaves the machine.
+
+A 4B model is enough because it only reads. Everything with consequences is done by code:
+
+| Step | Done by | Guard |
 |---|---|---|
-| Extraction | Free text → `ClaimIn` list with structured outputs, using a closed list of the pack's attributes and contexts, modality, normalised time, and the evidence span | Schema validation; the span must occur in the text; unknown attributes are refused; results cached by content hash and prompt version |
-| Entity resolution | Tie-break between fuzzy candidates | Exact alias first; ambiguous cases are deferred, not guessed |
-| Adjudication fallback | Only for cases the rules cannot name, for example update versus correction in prose | Proposal in a frozen schema; target, interval and evidence are validated before commit |
-| Questions | Free text → typed query; answer phrasing with citations | The answer comes from the typed query result, not from the model's memory |
+| Read the message | Model: a quote, the entity as written, the attribute (from the pack's closed list), the value, the context, the modality, the date phrase, and whether that date is an effective start | The pack's JSON schema is compiled into a grammar, so malformed output and undeclared attributes cannot be produced. The quote comes first, so the model copies its evidence before filling in fields |
+| Ground | Code | The quote must occur in the message, or the fact is dropped |
+| Dates | Code (`timeparse.py`) | The model copies "5 March"; code resolves it against the message time. Small models are unreliable at calendar arithmetic |
+| Values and names | Code | Version numbers are normalised. Names resolve through ids, aliases and fuzzy matching, otherwise they get a new id |
+| Decide | Engine | Unchanged: the model never decides what is true |
+| Repeat | Cache | Outputs are keyed by model, prompt version, policy, source kind and text, so replays are free and identical |
 
-The test for 0.4: the same scenarios fed as raw text should reach the same decisions as the structured versions. We report the agreement rate rather than assume it.
+The fixed instructions and examples (about 1,000 tokens) stay in llama.cpp's prefix cache, so each new message costs only its own tokens. The prompt, schema and examples all come from the domain pack: a new domain needs a new pack, not new code. The client speaks the OpenAI-compatible JSON API, so a hosted model could replace the local one behind the same interface.
+
+**Measured on 5 December 2026** with `mm eval-extract` (Qwen3.5-4B IQ4_XS, CPU only; summaries in [`bench/results/`](../bench/results/README.md)):
+
+| Set | Facts exactly right | Facts found | Facts invented | Same decisions as hand-written | Answers correct |
+|---|---|---|---|---|---|
+| Development: 5 scenarios, 30 facts | 30/30 | 30/30 | 0 | 30/30 | 24/24 |
+| Held-out: 12 messages, 14 facts, first and only clean run | 11/14 | 13/14 | 0 | 11/12 | n/a |
+| Held-out after one fix prompted by its errors (quote check made punctuation-insensitive) | 12/14 | 14/14 | 0 | 12/12 | n/a |
+
+How to read this table:
+
+- On the first run, seven development texts left out something their hand-written facts state: six omitted dates, and one amendment named neither the server nor the version. The texts were corrected. On the amendment, the model left the server blank and the guard dropped the fact instead of guessing.
+- The held-out messages were written before the model first ran and are now used up. The next measurement needs fresh messages.
+- Two kinds of error remain on held-out text: a date applied to a neighbouring clause, and "might" read as planned instead of hypothetical. Neither changed a decision. Both plans and hypotheticals leave the accepted value unchanged.
+
+**Speed.** A new message takes about 13–15 s on a free CPU: about 60 new prompt tokens and about 83 output tokens at 7–9 tokens/s. Output is bound by memory bandwidth, so shorter field names in the schema are the cheapest speed-up. While Blender rendered on 10 of 12 threads, a message took about 23 s. Cached messages are instant.
+
+**Not yet extracted from text:** links between observations (quotes, amendments, retractions), which still come from structured metadata; fuzzy periods such as "last week"; and free-text questions.
 
 ## 9. Checkpoints
 
@@ -177,17 +203,18 @@ The test for 0.4: the same scenarios fed as raw text should reach the same decis
 |---|---|---|
 | 0.1 | Problem, failure modes, outputs, prior art | Done (research) |
 | 0.2 | Six reproducible solution experiments, scale protocol | Done (research) |
-| **0.3** | Core engine, bitemporal store, decisions, derived conclusions, scenarios, CLI | **Done** |
-| 0.4 | Claude extraction, entity resolution, fallback adjudication, free-text questions, response cache | Next |
-| 0.5 | REST + MCP server, web UI (memory graph, two time sliders, decision log, evidence panel), flagship demo scenario | Planned |
+| 0.3 | Core engine, bitemporal store, decisions, derived conclusions, scenarios, CLI | Done |
+| **0.4** | Free-text extraction with a local 4B model on the CPU, deterministic guards, date resolution, entity matching, extraction cache, measured evaluation with a held-out set | **Done** |
+| 0.5 | REST + MCP server, web UI (memory graph, two time sliders, decision log, evidence panel), flagship fleet-operations demo | Next |
 | 0.6 | Baselines (naive retrieval, newest-wins, full context), accuracy, cost and latency at scale | Planned |
 | 1.0 | Hackathon submission | Planned |
 
-## 10. Known limitations of 0.3
+## 10. Known limitations
 
-- Input is structured. Free text needs checkpoint 0.4.
+- Free text is extracted from one message at a time. Links between messages (quotes, amendments, retractions) and free-text questions still need structured input.
 - Contradictions are detected between simultaneous claims. Two claims whose *explicit* intervals overlap at different anchors are treated as a change, not a dispute.
-- Effective times are instants. Fuzzy times ("last week") will be represented as windows when extraction arrives.
+- Effective times are instants. A fuzzy period ("last week", "next sprint") currently falls back to the time of the report; it should become a window with uncertain bounds.
+- Extraction speed depends on free CPU. With a Blender render using about 10 of 12 threads, a message took about 24 s; cached messages are instant.
 - Derivation rules are value maps over one premise. Rules over several premises, and agent-recorded decisions with premises checked at read time, are planned for 0.5.
 - Writes take a per-tenant lock to keep `recorded_at` monotonic. Scale-out moves this to per-key ordering with a hybrid logical clock.
 - Access control is not yet enforced at read time. The schema keeps provenance per claim so permissions can be applied through derived answers ([research](research/foundations.md#7-historical-facts-and-current-permissions)).
