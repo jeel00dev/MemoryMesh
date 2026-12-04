@@ -1,0 +1,37 @@
+# MemoryMesh research guide
+
+**Latest checkpoint 0.2 · 5 December 2026 · [Solution studies and reproducible experiments](docs/research/solutions/README.md)**
+
+Checkpoint 0.1 (4 December 2026) defines the problem, challenges, intended outcomes and prior art. Checkpoint 0.2 compares storage, conflict decisions, search and cache repair, and includes a [protocol for testing at scale](docs/research/solutions/scale-protocol.md).
+
+MemoryMesh should let an agent answer three different questions. **What is supported now? What applied on a past date? What could the agent have known at the time?** A useful answer gives the applicable value, scope and supporting evidence. If credible sources still disagree, the useful answer describes the dispute and identifies what would settle it. The same distinction matters when an agent uses a remembered fact to select a build, apply a policy or act on a preference.
+
+**Research conclusion.** Temporal graphs, provenance, write-time conflict resolution and dependency-based revision all have direct precedents. The strongest direction for this project is to measure **when to trust a repaired memory, when to recheck its source and when the evidence warrants deferring**. In particular, a missing dependency can make a cheap local repair unsafe, while rereading a short authoritative source can be cheaper than maintaining memory at all. An improvement would show fewer stale decisions or lower *total* cost at comparable quality, coverage and freshness. [StateGraph](https://arxiv.org/abs/2611.02912) · [Tether](https://arxiv.org/abs/2610.25123v2) · [When Evidence Changes](https://arxiv.org/abs/2610.03902)
+
+## Where to look during development
+
+| Step | Question | Chapter |
+|---|---|---|
+| 1 | What exactly is a memory, a contradiction, a correction or a justified overwrite? | [The problem and the decision table](docs/research/problem-and-outcomes.md#step-1-what-changes-when-a-memory-arrives) |
+| 2 | Which failures are in the challenge, and which additional problems matter in real deployments? | [Failure modes and priorities](docs/research/problem-and-outcomes.md#step-2-failure-modes-and-priorities) |
+| 3 | What should each of the six deliverables show a judge or operator? | [Outputs and acceptance examples](docs/research/problem-and-outcomes.md#step-3-what-the-six-requested-outputs-must-show) · [Server A walkthrough](docs/research/problem-and-outcomes.md#worked-trace-for-server-a) |
+| 4 | Which established ideas can we reuse, and what assumptions do they make? | [Foundations](docs/research/foundations.md) covers bitemporal data, belief revision, W3C provenance, temporal constraints, source copying, calibration and truth maintenance. |
+| 4 | What have researchers and developers already built? | [Systems and direct prior art](docs/research/systems.md) covers Graphiti, Mem0, Letta, Hindsight, AgentCore, MemTact, LatticeMind, MemGov, TOKI, Tether and others. |
+| 4 | Which dataset can expose the failure we care about? | [Benchmarks and scorecard](docs/research/benchmarks.md) includes MemConflict, TANGLE, HaluMem, LongMemEval, MemoryAgentBench, LoCoMo and organizational event histories. |
+| 4 | Which results are closest to our problem, and where is there room to improve? | [Research conclusions and opportunities](docs/research/research-directions.md) covers LEDGER, StateGraph, SimpleMem, Copilot, competing baselines, compute and interoperability. |
+
+The Server A trace is a small fixture for checking temporal semantics. For a real-world example, read the two GitHub rollout announcements next to the report from a single job. For a future release decision, use the benchmark scorecard and the cost example together. [Public rollout case](docs/research/problem-and-outcomes.md#a-case-from-a-public-rollout) · [Evaluation scorecard](docs/research/benchmarks.md#proposed-scorecard-for-the-problem-statement) · [Cost comparison](docs/research/research-directions.md#counting-the-compute-the-project-intends-to-save)
+
+## How to interpret the evidence
+
+This is a targeted primary-source review through 4 December 2026. The search covered temporal databases and knowledge graphs, belief revision and provenance, agent-memory implementations, conflict and task benchmarks, cost measurements, and interoperability. Selection favored direct overlap with a requested capability, an inspectable method or implementation, a concrete measured result, or a strong counterexample. The sections link to the relevant proceedings, manuscript, official documentation, code, or firsthand operational record beside each claim.
+
+| Evidence | What the reader can rely on |
+|---|---|
+| Standards and formal methods | Definitions and properties under the stated assumptions. A valid temporal query still depends on correct input dates and identity. |
+| Peer-reviewed papers and workshop studies | Published methods, tasks and reported results. Venue and experimental scope matter. |
+| Preprints | Direct evidence of ongoing work and the authors' reported experiments. Compare the cited revision, setup and evaluation population. |
+| First-party product manuals and engineering reports | Documented capabilities or measurements for the described product and configuration. A hosted service and an open-source release may behave differently. |
+| Project fixtures and research hypotheses | Expected behavior chosen for MemoryMesh and falsifiable proposals for future work. The numbers in the cost example come from a cited study. |
+
+**Verification scope.** Reported measurements were checked against primary sources. They were not independently reproduced in this project. Cross-paper scores reflect different readers, retrieval budgets, data releases, subsets and judges. Checkpoint 0.2 adds original component experiments, independently described and reproducible in the linked studies. Integrated implementation and hackathon delivery remain later milestones.
