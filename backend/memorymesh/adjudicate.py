@@ -17,6 +17,8 @@ of the rule that fired and a plain-language reason.
 
 from __future__ import annotations
 
+import json
+
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -36,12 +38,19 @@ def show(claim: Claim, spec: AttributeSpec) -> str:
     return str(claim.value)
 
 
+def show_value(value: Any) -> str:
+    """A value as people read it: JSON spelling for booleans and null."""
+    if isinstance(value, bool) or value is None:
+        return json.dumps(value)
+    return str(value)
+
+
 def show_interval(iv: Interval | None) -> str:
     if iv is None:
         return "unknown"
     if iv.status == "accepted":
-        return str(iv.value)
-    return " vs ".join(str(a.value) for a in iv.alternatives) + " (disputed)"
+        return show_value(iv.value)
+    return " vs ".join(show_value(a.value) for a in iv.alternatives) + " (disputed)"
 
 
 def status_changes(exclude: str | None, before: Timeline, after: Timeline, claims: dict[str, Claim]) -> list[StatusChange]:

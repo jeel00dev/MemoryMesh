@@ -297,9 +297,54 @@ def cmd_eval_extract(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    import uvicorn
+
+    from .api import create_app
+
+    console.print(f"MemoryMesh on http://{args.host}:{args.port}  (API reference: /docs)")
+    uvicorn.run(create_app(read_inbox=not args.no_reader), host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
+def cmd_mcp(args) -> int:
+    from .mcp_server import main as serve_mcp
+
+    serve_mcp(args.memory)
+    return 0
+
+
+def cmd_demo(args) -> int:
+    from .api import DEMO
+    from .service import MeshService
+
+    store = Store(connect())
+    result = MeshService(store, _packs()).load_scenario(args.memory, str(DEMO))
+    failed = result["checks_failed"]
+    console.print(f"memory {args.memory!r}: {result['observations']} observations from one week of on-call evidence; "
+                  + ("all checks passed" if not failed else f"{len(failed)} checks failed"))
+    for problem in failed:
+        console.print(Text(problem, style="red"))
+    return 1 if failed else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mm", description="MemoryMesh command line")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("serve", help="run the HTTP API and the web UI")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8700)
+    p.add_argument("--no-reader", action="store_true", help="do not read queued messages with the local model")
+    p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("mcp", help="run the MCP server on stdio for one memory")
+    p.add_argument("--memory", default="fleet", help="memory (tenant) the tools work on")
+    p.set_defaults(func=cmd_mcp)
+
+    p = sub.add_parser("demo", help="load the flagship demo: one week of on-call memory for ten servers")
+    p.add_argument("--memory", default="fleet")
+    p.set_defaults(func=cmd_demo)
 
     p = sub.add_parser("init", help="create the database schema")
     p.add_argument("--reset", action="store_true",

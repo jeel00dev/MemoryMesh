@@ -23,8 +23,8 @@ _END = "coalesce(upper(valid), 'infinity'::timestamptz)"  # matches the belief_c
 _KEY = "tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s AND member = %s"
 _FEW = 64  # current beliefs one write usually touches, read in index order
 
-_TABLES_BY_DEPENDENCY = ("checkpoint", "evidence", "belief", "decision", "claim", "observation", "entity_alias",
-                         "entity", "source", "tenant")
+_TABLES_BY_DEPENDENCY = ("inbox", "checkpoint", "evidence", "belief", "decision", "claim", "observation",
+                         "entity_alias", "entity", "source", "tenant")
 
 
 class SchemaError(RuntimeError):
@@ -587,3 +587,150 @@ class Store:
             sql += " AND scope_key = %s"
             params.append(scope_key)
         return self.conn.execute(sql + " ORDER BY entity_id, scope_key", params).fetchall()
+
+    # ----------------------------------------------------- views for callers
+    def entities(self, tenant: str) -> list[dict[str, Any]]:
+        return self.conn.execute("SELECT id, type, name FROM entity WHERE tenant = %s ORDER BY id", (tenant,)).fetchall()
+
+    def sources(self, tenant: str) -> list[dict[str, Any]]:
+        return self.conn.execute("SELECT id, kind, name FROM source WHERE tenant = %s ORDER BY id", (tenant,)).fetchall()
+
+    def fact_stats(self, tenant: str) -> list[dict[str, Any]]:
+        """Every asserted key with its amount of evidence and latest arrival."""
+        return self.conn.execute(
+            """SELECT entity_id, attribute, scope_key, member, count(*) AS evidence, max(recorded_at) AS last_recorded
+               FROM claim WHERE tenant = %s AND status <> 'needs_scope'
+               GROUP BY entity_id, attribute, scope_key, member""",
+            (tenant,),
+        ).fetchall()
+
+    def current_beliefs_at(self, tenant: str, valid_at: datetime) -> list[dict[str, Any]]:
+        """Current beliefs of every key at one instant (latest knowledge)."""
+        return self.conn.execute(
+            """SELECT entity_id, attribute, scope_key, member, status, value, alternatives, derived,
+                      lower(valid) AS since, upper(valid) AS until, start_exact
+               FROM belief WHERE tenant = %s AND upper_inf(known) AND valid @> %s::timestamptz""",
+            (tenant, valid_at),
+        ).fetchall()
+
+    def open_questions(self, tenant: str) -> list[dict[str, Any]]:
+        """Claims set aside because their context is missing."""
+        return self.conn.execute(
+            """SELECT c.id, c.observation_id, c.entity_id, c.attribute, c.value, c.status_reason, c.recorded_at,
+                      o.content, s.name AS source_name
+               FROM claim c JOIN observation o ON o.tenant = c.tenant AND o.id = c.observation_id
+               JOIN source s ON s.tenant = c.tenant AND s.id = c.source_id
+               WHERE c.tenant = %s AND c.status = 'needs_scope' ORDER BY c.recorded_at DESC""",
+            (tenant,),
+        ).fetchall()
+
+    def counts(self, tenant: str) -> dict[str, int]:
+        return self.conn.execute(
+            """SELECT (SELECT count(*) FROM observation WHERE tenant = %(t)s) AS observations,
+                      (SELECT count(*) FROM claim WHERE tenant = %(t)s) AS claims,
+                      (SELECT count(*) FROM decision WHERE tenant = %(t)s) AS decisions,
+                      (SELECT count(*) FROM entity WHERE tenant = %(t)s) AS subjects""",
+            {"t": tenant},
+        ).fetchone()
+
+    def beliefs_of_key(self, tenant: str, key: Key) -> list[dict[str, Any]]:
+        """Every belief version of `key`, on both time axes."""
+        return self.conn.execute(
+            f"SELECT * FROM belief WHERE {_KEY} ORDER BY lower(known), lower(valid)",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member),
+        ).fetchall()
+
+    def evidence_of_key(self, tenant: str, key: Key) -> list[dict[str, Any]]:
+        """Every claim of `key` with its observation and source."""
+        return self.conn.execute(
+            """SELECT c.*, o.content AS observation_text, o.quotes, o.amends, o.retracts, s.name AS source_name
+               FROM claim c JOIN observation o ON o.tenant = c.tenant AND o.id = c.observation_id
+               JOIN source s ON s.tenant = c.tenant AND s.id = c.source_id
+               WHERE c.tenant = %s AND c.entity_id = %s AND c.attribute = %s AND c.scope_key = %s AND c.member = %s
+               ORDER BY c.recorded_at, c.id""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member),
+        ).fetchall()
+
+    def decisions_of_key(self, tenant: str, key: Key, known_by: datetime | None = None) -> list[dict[str, Any]]:
+        """Decisions about `key`, oldest first; with `known_by`, only those taken by then."""
+        return self.conn.execute(
+            """SELECT d.*, o.content AS observation_text, s.name AS source_name
+               FROM decision d JOIN observation o ON o.tenant = d.tenant AND o.id = d.observation_id
+               JOIN source s ON s.tenant = o.tenant AND s.id = o.source_id
+               WHERE d.tenant = %s AND d.entity_id = %s AND d.attribute = %s AND d.scope = %s
+               AND coalesce(d.member, '') = %s AND (%s::timestamptz IS NULL OR d.decided_at <= %s) ORDER BY d.seq""",
+            (tenant, key.entity, key.attribute, Jsonb(key.scope), key.member, known_by, known_by),
+        ).fetchall()
+
+    def ledger(self, tenant: str, after: int | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        """Latest decisions with their evidence text, newest first."""
+        return self.conn.execute(
+            """SELECT d.*, o.content AS observation_text, o.source_id, s.name AS source_name, s.kind AS source_kind
+               FROM decision d JOIN observation o ON o.tenant = d.tenant AND o.id = d.observation_id
+               JOIN source s ON s.tenant = o.tenant AND s.id = o.source_id
+               WHERE d.tenant = %s AND (%s::bigint IS NULL OR d.seq > %s) ORDER BY d.seq DESC LIMIT %s""",
+            (tenant, after, after, limit),
+        ).fetchall()
+
+    def entity_lineage(self, tenant: str, entity: str) -> dict[str, list[dict[str, Any]]]:
+        """Claims about an entity, the observations behind them (and those amending or withdrawing
+        them), their sources, and the derived beliefs of the entity."""
+        claims = self.conn.execute(
+            "SELECT * FROM claim WHERE tenant = %s AND entity_id = %s ORDER BY recorded_at, id", (tenant, entity),
+        ).fetchall()
+        obs_ids = sorted({c["observation_id"] for c in claims})
+        observations = self.conn.execute(
+            """SELECT o.id, o.source_id, o.content, o.recorded_at, o.quotes, o.amends, o.retracts FROM observation o
+               WHERE o.tenant = %(t)s AND (o.id = ANY(%(ids)s) OR o.amends = ANY(%(ids)s) OR o.retracts = ANY(%(ids)s))
+               ORDER BY o.recorded_at, o.id""",
+            {"t": tenant, "ids": obs_ids},
+        ).fetchall()
+        derived = self.conn.execute(
+            """SELECT DISTINCT attribute, scope_key, member FROM belief
+               WHERE tenant = %s AND entity_id = %s AND derived AND upper_inf(known)""",
+            (tenant, entity),
+        ).fetchall()
+        return {"claims": claims, "observations": observations, "sources": self.sources(tenant), "derived": derived}
+
+    # ----------------------------------------------------------------- inbox
+    def inbox_add(self, tenant: str, item_id: str, source: str, text: str, reported_at: datetime | None,
+                  links: dict[str, str] | None = None) -> dict:
+        return self.conn.execute(
+            """INSERT INTO inbox (tenant, id, source, text, reported_at, links) VALUES (%s, %s, %s, %s, %s, %s)
+               RETURNING *""",
+            (tenant, item_id, source, text, reported_at, Jsonb(links or {})),
+        ).fetchone()
+
+    def inbox_item(self, tenant: str, item_id: str) -> dict[str, Any] | None:
+        return self.conn.execute("SELECT * FROM inbox WHERE tenant = %s AND id = %s", (tenant, item_id)).fetchone()
+
+    def inbox_recent(self, tenant: str, since: datetime | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        return self.conn.execute(
+            """SELECT * FROM inbox WHERE tenant = %s AND (%s::timestamptz IS NULL OR updated_at > %s)
+               ORDER BY received_at DESC LIMIT %s""",
+            (tenant, since, since, limit),
+        ).fetchall()
+
+    def inbox_claim_next(self) -> dict[str, Any] | None:
+        """Take the oldest waiting message of any tenant for reading (inside a transaction)."""
+        return self.conn.execute(
+            """SELECT * FROM inbox WHERE status IN ('queued', 'waiting') ORDER BY received_at
+               FOR UPDATE SKIP LOCKED LIMIT 1"""
+        ).fetchone()
+
+    def inbox_set(self, tenant: str, item_id: str, status: str, note: str | None = None,
+                  observation_id: str | None = None, facts: Any = None, dropped: Any = None) -> None:
+        self.conn.execute(
+            """UPDATE inbox SET status = %s, note = %s, observation_id = coalesce(%s, observation_id),
+                      facts = coalesce(%s, facts), dropped = coalesce(%s, dropped), updated_at = now()
+               WHERE tenant = %s AND id = %s""",
+            (status, note, observation_id, Jsonb(facts) if facts is not None else None,
+             Jsonb(dropped) if dropped is not None else None, tenant, item_id),
+        )
+
+    def inbox_waiting(self, note: str) -> int:
+        """Mark queued messages as waiting for the model."""
+        return self.conn.execute(
+            "UPDATE inbox SET status = 'waiting', note = %s, updated_at = now() WHERE status = 'queued'", (note,)
+        ).rowcount
+

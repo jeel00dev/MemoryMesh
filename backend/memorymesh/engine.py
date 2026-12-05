@@ -366,7 +366,9 @@ class Engine:
                 closed, opened = tx.materialize(tenant, target, derive(inputs), recorded_at, derived=True,
                                                 since=start)
                 if closed or opened:
-                    effects.append(f"{target.label()}: {_describe(closed)}  ⟶  {_describe(opened)}")
+                    was, now = _describe(closed), _describe(opened)
+                    effects.append(f"{target.label()}: {was}  ⟶  {now}" if was != now else
+                                   f"{target.label()}: still {now}, now justified by the revised premise")
                     queue.append((target, start))
         return effects
 

@@ -1,0 +1,333 @@
+scenario: fleet-week
+title: "One week of on-call memory for ten production servers"
+description: >
+  The flagship demo. Monday 30 November to Friday 4 December 2026, times in UTC. A weekly
+  inventory sets the baseline; tickets plan migrations; receipts, probes, chat and wiki pages
+  report what happened, sometimes late, sometimes wrong, sometimes copied. The question that
+  runs through the week: which production servers run an end-of-life Python?
+pack: fleet-ops
+sources:
+  inventory: {kind: inventory_scan, name: Fleet inventory}
+  deploy: {kind: deploy_receipt, name: Deploy system}
+  probe-eu1: {kind: runtime_probe, name: Runtime probe eu-1}
+  probe-eu2: {kind: runtime_probe, name: Runtime probe eu-2}
+  tickets: {kind: ticket, name: Change tickets}
+  chat: {kind: chat, name: "#ops chat"}
+  wiki: {kind: wiki, name: Team wiki}
+entities:
+  pay-api-01: {type: server, name: pay-api-01, aliases: ["payments api 1"]}
+  pay-api-02: {type: server, name: pay-api-02, aliases: ["payments api 2"]}
+  auth-01: {type: server, name: auth-01}
+  search-01: {type: server, name: search-01}
+  batch-01: {type: server, name: batch-01}
+  edge-01: {type: server, name: edge-01}
+  edge-02: {type: server, name: edge-02}
+  ml-01: {type: server, name: ml-01}
+  ledger-db-01: {type: server, name: ledger-db-01}
+  cache-01: {type: server, name: cache-01}
+
+events:
+  # ---------------------------------------------------------------- Monday 30 November
+  - id: E01
+    at: 2026-11-30T08:00:00Z
+    source: inventory
+    expect: [record, record, record, record, record, record, record, record, record, record, record, record]
+    text: >-
+      Weekly inventory scan, production default interpreters: pay-api-01 3.10, pay-api-02 3.10,
+      auth-01 3.11, search-01 3.11, batch-01 3.9, edge-01 3.11, edge-02 3.12, ml-01 3.12,
+      ledger-db-01 3.9, cache-01 3.11. ml-01 has Python 3.10 and 3.12 installed.
+    claims:
+      - {entity: pay-api-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.10", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+      - {entity: pay-api-02, attribute: runtime.default_python, scope: {env: prod}, value: "3.10", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+      - {entity: auth-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.11", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+      - {entity: search-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.11", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+      - {entity: batch-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.9", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+      - {entity: edge-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.11", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+      - {entity: edge-02, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+      - {entity: ml-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+      - {entity: ledger-db-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.9", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+      - {entity: cache-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.11", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+      - {entity: ml-01, attribute: runtime.installed_python, value: "3.10", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+      - {entity: ml-01, attribute: runtime.installed_python, value: "3.12", modality: observed, valid_from: 2026-11-30T08:00:00Z, start_exact: false}
+
+  - id: E02
+    at: 2026-11-30T09:30:00Z
+    source: tickets
+    expect: [coexist, coexist]
+    text: "OPS-301: migrate pay-api-01 and pay-api-02 production to Python 3.12 on Wednesday 2 December, 09:00."
+    claims:
+      - {entity: pay-api-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: planned, valid_from: 2026-12-02T09:00:00Z}
+      - {entity: pay-api-02, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: planned, valid_from: 2026-12-02T09:00:00Z}
+
+  - id: E03
+    at: 2026-11-30T11:00:00Z
+    source: tickets
+    expect: [coexist]
+    text: "OPS-302: move ledger-db-01 to Python 3.12 next Tuesday, 8 December."
+    claims:
+      - {entity: ledger-db-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: planned, valid_from: 2026-12-08T09:00:00Z}
+
+  - id: E04
+    at: 2026-11-30T15:00:00Z
+    source: chat
+    expect: [reject]
+    text: "Priya: auth-01 is already on 3.12 in prod, I think."
+    claims:
+      - {entity: auth-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: reported, valid_from: 2026-11-30T15:00:00Z, start_exact: false}
+
+  # --------------------------------------------------------------- Tuesday 1 December
+  - id: E05
+    at: 2026-12-01T06:00:00Z
+    source: probe-eu1
+    expect: [corroborate]
+    text: "Probe eu-1, 06:00: auth-01 production reports Python 3.11."
+    claims:
+      - {entity: auth-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.11", modality: observed, valid_from: 2026-12-01T06:00:00Z, start_exact: false}
+
+  - id: E06
+    at: 2026-12-01T09:00:00Z
+    source: deploy
+    expect: [coexist]
+    text: "Receipt #5101: cache-01 staging default interpreter set to Python 3.13."
+    claims:
+      - {entity: cache-01, attribute: runtime.default_python, scope: {env: staging}, value: "3.13", modality: observed, valid_from: 2026-12-01T09:00:00Z}
+
+  - id: E07
+    at: 2026-12-01T14:00:00Z
+    source: wiki
+    expect: [reject]
+    text: "Runbook 'Edge tier' (last edited June 2025): edge-02 runs Python 3.10."
+    claims:
+      - {entity: edge-02, attribute: runtime.default_python, scope: {env: prod}, value: "3.10", modality: reported, valid_from: 2026-12-01T14:00:00Z, start_exact: false}
+
+  # ------------------------------------------------------------- Wednesday 2 December
+  - id: E08
+    at: 2026-12-02T06:00:00Z
+    source: probe-eu2
+    expect: [corroborate]
+    text: "Probe eu-2, 06:00: edge-01 production reports Python 3.11."
+    claims:
+      - {entity: edge-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.11", modality: observed, valid_from: 2026-12-02T06:00:00Z, start_exact: false}
+
+  - id: E09
+    at: 2026-12-02T09:05:00Z
+    source: deploy
+    expect: [replace]
+    text: "Receipt #5120: pay-api-01 production migrated to Python 3.12, effective 09:00."
+    claims:
+      - {entity: pay-api-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed, valid_from: 2026-12-02T09:00:00Z}
+
+  - id: E10
+    at: 2026-12-02T10:00:00Z
+    source: wiki
+    expect: [corroborate]
+    quotes: E09
+    text: "Runbook 'Payments', quoting receipt #5120: pay-api-01 production uses Python 3.12 since Wednesday."
+    claims:
+      - {entity: pay-api-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: reported, valid_from: 2026-12-02T09:00:00Z}
+
+  - id: E11
+    at: 2026-12-02T13:00:00Z
+    source: probe-eu1
+    expect: [corroborate]
+    text: "Probe eu-1, 13:00: ml-01 production reports Python 3.12."
+    claims:
+      - {entity: ml-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed, valid_from: 2026-12-02T13:00:00Z, start_exact: false}
+
+  # -------------------------------------------------------------- Thursday 3 December
+  - id: E12
+    at: 2026-12-03T06:00:00Z
+    source: probe-eu1
+    expect: [corroborate]
+    text: "Probe eu-1, 06:00: edge-02 production reports Python 3.12."
+    claims:
+      - {entity: edge-02, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed, valid_from: 2026-12-03T06:00:00Z, start_exact: false}
+
+  - id: E13
+    at: 2026-12-03T08:00:00Z
+    source: deploy
+    expect: [modify]
+    amends: E09
+    text: "Amendment to receipt #5120: the pay-api-01 migration took effect on Thursday 3 December at 07:30, not on Wednesday."
+    claims:
+      - {entity: pay-api-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed, valid_from: 2026-12-03T07:30:00Z}
+
+  - id: E14
+    at: 2026-12-03T12:01:00Z
+    source: probe-eu1
+    expect: [corroborate]
+    text: "Probe eu-1, 12:00: search-01 production reports Python 3.11."
+    claims:
+      - {entity: search-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.11", modality: observed, valid_from: 2026-12-03T12:00:00Z, start_exact: false}
+
+  - id: E15
+    at: 2026-12-03T12:02:00Z
+    source: probe-eu2
+    expect: [defer]
+    text: "Probe eu-2, 12:00: search-01 production reports Python 3.12."
+    claims:
+      - {entity: search-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed, valid_from: 2026-12-03T12:00:00Z, start_exact: false}
+
+  - id: E16
+    at: 2026-12-03T16:00:00Z
+    source: inventory
+    expect: [replace]
+    text: "Inventory: Python 3.10 was uninstalled from ml-01."
+    claims:
+      - {entity: ml-01, attribute: runtime.installed_python, value: "3.10", present: false, modality: observed, valid_from: 2026-12-03T16:00:00Z}
+
+  # ---------------------------------------------------------------- Friday 4 December
+  - id: E17
+    at: 2026-12-04T06:00:00Z
+    source: probe-eu2
+    expect: [corroborate]
+    text: "Probe eu-2, 06:00: ledger-db-01 production reports Python 3.9."
+    claims:
+      - {entity: ledger-db-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.9", modality: observed, valid_from: 2026-12-04T06:00:00Z, start_exact: false}
+
+  - id: E18
+    at: 2026-12-04T09:00:00Z
+    source: deploy
+    expect: [replace]
+    text: "Receipt #5133 (delayed in the queue): pay-api-02 production migrated to Python 3.12, effective Wednesday 2 December 09:00."
+    claims:
+      - {entity: pay-api-02, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed, valid_from: 2026-12-02T09:00:00Z}
+
+  - id: E19
+    at: 2026-12-04T10:00:00Z
+    source: deploy
+    expect: [replace]
+    text: "Receipt #5140: search-01 production default interpreter verified as Python 3.12."
+    claims:
+      - {entity: search-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed, valid_from: 2026-12-04T10:00:00Z}
+
+  - id: E20
+    at: 2026-12-04T11:00:00Z
+    source: deploy
+    expect: [replace]
+    text: "Receipt #5141: batch-01 production migrated to Python 3.12, effective 11:00."
+    claims:
+      - {entity: batch-01, attribute: runtime.default_python, scope: {env: prod}, value: "3.12", modality: observed, valid_from: 2026-12-04T11:00:00Z}
+
+  - id: E21
+    at: 2026-12-04T15:00:00Z
+    source: chat
+    expect: [defer]
+    text: "Sam: edge-01 is running 3.13 now."
+    claims:
+      - {entity: edge-01, attribute: runtime.default_python, value: "3.13", modality: reported, valid_from: 2026-12-04T15:00:00Z, start_exact: false}
+
+  - id: E22
+    at: 2026-12-04T17:30:00Z
+    source: deploy
+    expect: [modify]
+    retracts: E20
+    text: "Receipt #5141 was issued in error: the batch-01 rollout was cancelled before it started."
+
+queries:
+  - id: pay1-wed-then
+    question: "What did we believe on Wednesday evening about pay-api-01 at Wednesday noon?"
+    entity: pay-api-01
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-12-02T12:00:00Z
+    known_by: 2026-12-02T18:00:00Z
+    expect: {status: accepted, value: "3.12", support: [E09]}
+  - id: pay1-wed-now
+    question: "And with what we know now?"
+    entity: pay-api-01
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-12-02T12:00:00Z
+    expect: {status: accepted, value: "3.10", support: [E01]}
+  - id: pay2-wed-thursday
+    question: "pay-api-02 at Wednesday noon, as known on Thursday"
+    entity: pay-api-02
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-12-02T12:00:00Z
+    known_by: 2026-12-03T12:00:00Z
+    expect: {status: accepted, value: "3.10"}
+  - id: pay2-wed-now
+    question: "pay-api-02 at Wednesday noon, after the delayed receipt"
+    entity: pay-api-02
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-12-02T12:00:00Z
+    expect: {status: accepted, value: "3.12", support: [E18]}
+  - id: search-thursday
+    question: "What does search-01 run on Thursday afternoon?"
+    entity: search-01
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-12-03T15:00:00Z
+    expect: {status: disputed, values: ["3.11", "3.12"], support: [E14, E15]}
+  - id: search-eol-thursday
+    question: "Is search-01 on an end-of-life Python on Thursday afternoon?"
+    entity: search-01
+    attribute: runtime.python_eol
+    scope: {env: prod}
+    valid_at: 2026-12-03T15:00:00Z
+    expect: {status: accepted, value: false}
+  - id: search-friday
+    question: "And on Friday at noon?"
+    entity: search-01
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-12-04T12:00:00Z
+    expect: {status: accepted, value: "3.12", support: [E19]}
+  - id: batch-friday-then
+    question: "batch-01 on Friday at noon, as known at noon"
+    entity: batch-01
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-12-04T12:00:00Z
+    known_by: 2026-12-04T12:00:00Z
+    expect: {status: accepted, value: "3.12", support: [E20]}
+  - id: batch-now
+    question: "batch-01 now, after the receipt was withdrawn"
+    entity: batch-01
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-12-04T23:00:00Z
+    expect: {status: accepted, value: "3.9", support: [E01]}
+  - id: batch-eol-now
+    question: "Is batch-01 on an end-of-life Python?"
+    entity: batch-01
+    attribute: runtime.python_eol
+    scope: {env: prod}
+    valid_at: 2026-12-04T23:00:00Z
+    expect: {status: accepted, value: true}
+  - id: edge2-now
+    question: "edge-02 after the stale wiki page"
+    entity: edge-02
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-12-04T23:00:00Z
+    expect: {status: accepted, value: "3.12"}
+  - id: auth-now
+    question: "auth-01 after the chat rumour"
+    entity: auth-01
+    attribute: runtime.default_python
+    scope: {env: prod}
+    valid_at: 2026-12-04T23:00:00Z
+    expect: {status: accepted, value: "3.11", support: [E01, E05]}
+  - id: cache-staging
+    question: "cache-01 staging"
+    entity: cache-01
+    attribute: runtime.default_python
+    scope: {env: staging}
+    valid_at: 2026-12-04T23:00:00Z
+    expect: {status: accepted, value: "3.13"}
+  - id: ml-installed-wednesday
+    question: "Which versions were installed on ml-01 on Wednesday?"
+    entity: ml-01
+    attribute: runtime.installed_python
+    valid_at: 2026-12-02T12:00:00Z
+    expect: {members: ["3.10", "3.12"]}
+  - id: ml-installed-friday
+    question: "And on Friday?"
+    entity: ml-01
+    attribute: runtime.installed_python
+    valid_at: 2026-12-04T12:00:00Z
+    expect: {members: ["3.12"]}

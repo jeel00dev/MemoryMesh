@@ -1,14 +1,18 @@
 [project]
 name = "memorymesh"
-version = "0.3.0"
+version = "0.6.0"
 description = "Conflict-aware, time-aware long-term memory for AI agents"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.115",
+    "mcp>=1.2",
+    "psycopg-pool>=3.2",
     "psycopg[binary]>=3.2",
     "pydantic>=2.9",
     "pyyaml>=6.0",
     "rich>=13.9",
+    "uvicorn>=0.32",
 ]
 
 [project.scripts]

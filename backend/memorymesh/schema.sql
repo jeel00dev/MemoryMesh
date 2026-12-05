@@ -191,6 +191,27 @@ CREATE TABLE IF NOT EXISTS checkpoint (
     PRIMARY KEY (tenant, entity_id, attribute, scope_key, member, group_at)
 );
 
+-- Messages waiting for the local model. They are accepted at once and read in the background,
+-- so a caller never waits for the model; the observation is recorded when the reading is done.
+CREATE TABLE IF NOT EXISTS inbox (
+    tenant         text NOT NULL,
+    id             text NOT NULL,
+    source         text NOT NULL,
+    text           text NOT NULL,
+    reported_at    timestamptz,
+    links          jsonb NOT NULL DEFAULT '{}',  -- quotes / amends of the message
+    received_at    timestamptz NOT NULL DEFAULT now(),
+    status         text NOT NULL DEFAULT 'queued'
+                   CHECK (status IN ('queued', 'waiting', 'reading', 'done', 'failed')),
+    observation_id text,
+    note           text,
+    facts          jsonb,
+    dropped        jsonb,
+    updated_at     timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant, id)
+);
+CREATE INDEX IF NOT EXISTS inbox_queue ON inbox (received_at) WHERE status IN ('queued', 'waiting');
+
 -- Model outputs keyed by (extractor, prompt version, policy, source kind, text): replays are free and identical.
 CREATE TABLE IF NOT EXISTS extraction_cache (
     key               text PRIMARY KEY,
