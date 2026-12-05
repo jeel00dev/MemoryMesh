@@ -95,7 +95,8 @@ def _dt(text: str | None) -> datetime | None:
 
 
 def _fmt(t: datetime) -> str:
-    return t.strftime("%d %b %Y %H:%M") if (t.hour or t.minute) else t.strftime("%d %b %Y")
+    day = f"{t:%a} {t.day} {t:%b %Y}"
+    return f"{day} {t:%H:%M}" if (t.hour or t.minute) else day
 
 
 def _sides(claims: list[Claim]) -> list[_Side]:

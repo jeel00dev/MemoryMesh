@@ -2,7 +2,7 @@
 
 [Project README](../README.md) · [Problem statement](problem-statement.md) · [Research](research/problem-and-outcomes.md) · [Solution studies](research/solutions/README.md)
 
-**Checkpoint 0.5 · 5 December 2026.** The core engine (0.3) turns typed evidence into explained decisions and bitemporal answers with provenance, with no language model involved. Checkpoint 0.4 adds free-text input. A local 4B model runs on the CPU only, so no API key is needed and no text leaves the machine. Checkpoint 0.5 makes writes incremental: a write costs what it changes rather than the length of a fact's history, and storage grows with the evidence ([efficiency review](research/efficiency-review.md)). The API and MCP server and the web UI are next.
+**Checkpoint 0.6 · 5 December 2026.** The core engine (0.3) turns typed evidence into explained decisions and bitemporal answers with provenance, with no language model involved. Checkpoint 0.4 adds free-text input. A local 4B model runs on the CPU only, so no API key is needed and no text leaves the machine. Checkpoint 0.5 makes writes incremental: a write costs what it changes rather than the length of a fact's history, and storage grows with the evidence ([efficiency review](research/efficiency-review.md)). Checkpoint 0.6 puts the engine behind a REST API, an MCP server and a web UI, with a flagship fleet-operations scenario. Baselines and measurements at scale are next.
 
 ## 1. What MemoryMesh does
 
@@ -37,7 +37,7 @@ WRITE  (one transaction per observation; serialised per tenant, whose recorded t
 READ   (index lookups; no language model on the structured path)
   (entity, attribute, context, valid_at, known_by)
    → belief row → value | dispute | unknown, with interval, evidence chain, strength, plans
-  REST + MCP (0.6) · UI: graph, two time sliders (0.6) · free-text questions → typed query (planned)
+  REST + live events · MCP · web UI (0.6) · free-text questions → typed query (planned)
 ```
 
 | Module | Responsibility |
@@ -52,6 +52,9 @@ READ   (index lookups; no language model on the structured path)
 | `extract.py`, `llm.py`, `timeparse.py` | Free text → typed claims: prompt and schema from the domain pack, local model client, deterministic guards, date resolution |
 | `evaluate.py` | Extraction measured against hand-written claims, decisions and answers |
 | `scenario.py`, `cli.py` | Replayable scenarios with expected outcomes; the `mm` command |
+| `service.py` | The verbs every interface shares (remember, recall, why, history, which, catalog, lineage, ledger), errors with hints, and the inbox reader for text-only evidence |
+| `api.py`, `mcp_server.py` | REST API with server-sent events and the bundled UI; MCP server over stdio |
+| `frontend/` | Web UI (React, TypeScript): overview, facts with the two-lane time chart, activity log, connection snippets |
 
 ## 4. Data model
 
@@ -223,13 +226,14 @@ How to read this table:
 | 0.2 | Six reproducible solution experiments, scale protocol | Done (research) |
 | 0.3 | Core engine, bitemporal store, decisions, derived conclusions, scenarios, CLI | Done |
 | 0.4 | Free-text extraction with a local 4B model on the CPU, deterministic guards, date resolution, entity matching, extraction cache, measured evaluation with a held-out set | Done |
-| **0.5** | Incremental write path: checkpoints, evidence links, range-limited beliefs and derived conclusions, differential test against full recomputation. Research: [efficiency review](research/efficiency-review.md), [vector matching check](research/vector-matching.md) | **Done** |
-| 0.6 | REST + MCP server, web UI (memory graph, two time sliders, decision log, evidence panel), flagship fleet-operations demo | Next |
-| 0.7 | Baselines (naive retrieval, newest-wins, full context), accuracy, cost and latency at scale | Planned |
+| 0.5 | Incremental write path: checkpoints, evidence links, range-limited beliefs and derived conclusions, differential test against full recomputation. Research: [efficiency review](research/efficiency-review.md), [vector matching check](research/vector-matching.md) | Done |
+| **0.6** | REST API with live events, MCP server, web UI (overview, facts on a two-lane time chart with replay, activity log, connection snippets), flagship fleet-operations scenario | **Done** |
+| 0.7 | Baselines (naive retrieval, newest-wins, full context), accuracy, cost and latency at scale | Next |
 | 1.0 | Hackathon submission | Planned |
 
 ## 10. Known limitations
 
+- The web UI draws every belief and piece of evidence of the fact it shows. A fact with thousands of readings needs aggregation in the chart; the API already returns ranges.
 - Free text is extracted from one message at a time. Links between messages (quotes, amendments, retractions) and free-text questions still need structured input.
 - Contradictions are detected between simultaneous claims. Two claims whose *explicit* intervals overlap at different anchors are treated as a change, not a dispute.
 - Effective times are instants. A fuzzy period ("last week", "next sprint") currently falls back to the time of the report; it should become a window with uncertain bounds.

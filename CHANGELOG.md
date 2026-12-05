@@ -2,6 +2,19 @@
 
 Each checkpoint is tagged in git (`checkpoint-X.Y`) so research and code can be navigated together.
 
+## 0.6 · 5 December 2026 · interface
+
+- One service behind three interfaces that share five verbs (remember, recall, why, history, which) plus catalog, lineage and ledger: a REST API under `/v1/{memory}/…` with live decisions over server-sent events, an MCP server with six tools (`mm mcp`), and a web UI (`mm serve`). Errors carry a code, a message and a hint. `MEMORYMESH_TOKEN` turns on bearer authentication for everything but the health check. Evidence sent as text only goes to an inbox that the local model reads in the background; while the model is off, messages wait there.
+- Flagship scenario `scenarios/fleet-week.yaml` (`mm demo`): a week on call for 10 servers, 22 pieces of evidence that exercise every decision type, and 15 questions with expected answers.
+- The web UI was redesigned from scratch after review of the first version. The design follows published design systems (Linear, Vercel Geist, Radix Colors) and research on developer tools:
+  - Type is Inter, with its display cut at large sizes, and JetBrains Mono for code. Colour comes from Radix 12-step scales: slate neutrals, one indigo accent for actions and selection, and green, amber and red only for status. Light mode puts white cards on a cool grey canvas; dark mode is a dimmed grey, not black. Every text colour measures at least 4.5:1 (WCAG AA) on the surface it sits on, and the chart colours pass colour-vision checks.
+  - Four views. Overview shows counts, what needs attention, a table of subjects and how far each source is trusted. Facts shows one fact at a time. Activity lists every decision by day, with filters. Connect has copyable setup for Claude Code, Claude Desktop, Cursor, VS Code, curl and Python.
+  - Each fact is drawn on one time axis in two lanes: its value over time, and when each piece of evidence arrived. Dragging the playhead or pressing Replay shows what was known at any moment, with later evidence greyed out. Both handles work as keyboard sliders; the playhead steps from one piece of evidence to the next.
+  - Search and commands with ⌘K or Ctrl K, N to remember, live updates, and every reading in the URL so it can be linked. A button copies the exact reading as a curl command.
+- The catalog lists each attribute's authority thresholds: to count as evidence, to set a first value, to change a value.
+- Times in decision reasons read "Wed 2 Dec 2026 09:00".
+- 57 tests, 11 of them new for the API and the MCP server.
+
 ## 0.5 · 5 December 2026 · incremental writes
 
 - Research first: the [efficiency review](docs/research/efficiency-review.md) found that every write reprocessed the whole history of its fact (2,000 writes to one fact: 15 → 134 ms per write for repeated readings, 24 → 331 ms for value changes) and that agreeing readings re-saved the belief with an ever longer evidence list (88.6 MB of beliefs for 1.3 MB of evidence). The [vector matching check](docs/research/vector-matching.md) tested finding facts by embedding similarity: the nearest stored fact was the right one for 13–17% of 400 updates, and "newest version wins" answered 15 of 24 scenario questions even with perfect matching (MemoryMesh: 24 of 24).

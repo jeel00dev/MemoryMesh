@@ -1,0 +1,137 @@
+// Typed client for the MemoryMesh HTTP API (same origin; `npm run dev` proxies /v1).
+
+export type Context = Record<string, string>;
+export type FactRef = { entity: string; attribute: string; context: Context; member?: string };
+
+export type EvidenceRef = {
+  claim: string; observation: string; source: string; source_name: string; source_kind: string;
+  authority: number; status: string; recorded_at: string; true_from: string | null; text: string | null;
+};
+
+export type Plan = { value: unknown; effective: string | null; observation: string; source_name: string; state: string };
+
+export type Answer = {
+  fact: FactRef; true_at: string; known_at: string; status: "accepted" | "disputed" | "unknown";
+  value: unknown; shown: string | null; alternatives: { value: unknown; evidence: EvidenceRef[] }[];
+  since: string | null; until: string | null; exact: boolean | null; changed_after: string | null;
+  evidence: EvidenceRef[]; copies_and_weak: EvidenceRef[]; strength: string; independent_sources: number;
+  derived: boolean; plans: Plan[]; explanation: string;
+};
+
+export type Decision = {
+  seq: number; at: string; observation: string; source: string | null; source_kind: string | null;
+  text: string | null; action: string; rule: string; reason: string; claim: string | null;
+  fact: FactRef | null; effects: string[]; policy: string;
+};
+
+export type Trail = { answer: Answer; decisions: Decision[]; derived_from: FactRef[] };
+
+export type Belief = {
+  status: "accepted" | "disputed"; value: unknown; shown: string | null; alternatives: unknown[];
+  from: string; to: string | null; known_from: string; known_to: string | null;
+  exact: boolean; changed_after: string | null; derived: boolean;
+};
+
+export type Exhibit = {
+  claim: string; observation: string; source: string; source_name: string; source_kind: string;
+  authority: number; value: unknown; kind: string; true_from: string | null; true_to: string | null;
+  exact: boolean; recorded_at: string; status: string; reason: string; text: string | null;
+  quotes: string | null; amends: string | null; superseded_by: string | null; retracted_by: string | null;
+};
+
+export type History = {
+  fact: FactRef; description: string; derived: boolean; derived_from: FactRef[]; clock: string | null;
+  beliefs: Belief[]; evidence: Exhibit[]; decisions: Decision[];
+};
+
+export type CatalogFact = {
+  attribute: string; context: Context; member?: string; derived: boolean; status: string;
+  value: unknown; shown: string | null; alternatives: unknown[]; since: string | null;
+  evidence: number; last_recorded: string | null;
+};
+
+export type Catalog = {
+  tenant: string; clock: string | null;
+  counts: { observations: number; claims: number; decisions: number; subjects: number };
+  domain: { pack: string; version: string; description: string };
+  sources: { id: string; name: string; kind: string; authority: number }[];
+  attributes: { name: string; description: string; cardinality: string; context: string[];
+                required_context: string[]; derived: boolean; derived_from: string[];
+                thresholds: { counts: number; first_value: number; change: number } }[];
+  subjects: { entity: string; name: string; facts: CatalogFact[] }[];
+  questions: { claim: string; observation: string; entity: string; attribute: string; value: unknown;
+               source: string; text: string | null; question: string; recorded_at: string }[];
+};
+
+export type Message = {
+  inbox: string; source: string; text: string; status: "queued" | "waiting" | "reading" | "done" | "failed";
+  received_at: string; updated_at: string; note: string | null; observation: string | null;
+};
+
+export type LineageNode = Record<string, unknown> & { id: string };
+export type Lineage = {
+  entity: string; sources: LineageNode[]; observations: LineageNode[]; facts: LineageNode[];
+  conclusions: LineageNode[];
+  edges: { from: string; to: string; kind: string; status?: string; rule?: string; claim?: string }[];
+};
+
+export type Which = { attribute: string; value: unknown; context: Context; true_at: string; known_at: string;
+                      subjects: { entity: string; context: Context; since: string }[] };
+
+export class ApiError extends Error {
+  code: string;
+  hint?: string;
+  constructor(code: string, message: string, hint?: string) {
+    super(message);
+    this.code = code;
+    this.hint = hint;
+  }
+}
+
+export const contextParam = (c: Context) => Object.entries(c).map(([k, v]) => `${k}:${v}`).join(",");
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...init });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const e = body?.error ?? { code: "http", message: body?.detail ? JSON.stringify(body.detail) : response.statusText };
+    throw new ApiError(e.code, e.message, e.hint);
+  }
+  return body as T;
+}
+
+function query(params: Record<string, string | undefined | null>) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") q.set(k, v);
+  return q.toString();
+}
+
+const factParams = (f: FactRef) => ({
+  entity: f.entity, attribute: f.attribute, context: contextParam(f.context), member: f.member,
+});
+
+export const api = {
+  health: () => call<{ ok: boolean; version: string; local_model: string }>("/v1/health"),
+  memories: () => call<{ memories: { tenant: string; domain: string; observations: number }[]; domains: string[] }>("/v1/memories"),
+  loadDemo: (m: string) => call<{ observations: number; checks_failed: string[] }>(`/v1/memories/${m}/demo`, { method: "POST" }),
+  catalog: (m: string) => call<Catalog>(`/v1/${m}/catalog`),
+  history: (m: string, f: FactRef) => call<History>(`/v1/${m}/history?${query(factParams(f))}`),
+  // knownAt undefined means the latest knowledge (the database keeps microseconds; browsers keep milliseconds).
+  why: (m: string, f: FactRef, trueAt: string, knownAt?: string) =>
+    call<{ trails: Trail[] }>(`/v1/${m}/why?${query({ ...factParams(f), true_at: trueAt, known_at: knownAt })}`),
+  which: (m: string, attribute: string, value: string, context: Context, trueAt?: string, knownAt?: string) =>
+    call<Which>(`/v1/${m}/which?${query({ attribute, value, context: contextParam(context), true_at: trueAt, known_at: knownAt })}`),
+  lineage: (m: string, entity: string) => call<Lineage>(`/v1/${m}/lineage?${query({ entity })}`),
+  ledger: (m: string, limit = 60) => call<{ decisions: Decision[]; inbox: Message[] }>(`/v1/${m}/ledger?limit=${limit}`),
+  remember: (m: string, body: unknown) =>
+    call<{ queued: boolean; inbox?: string; decisions?: Decision[]; observation?: string; status?: string; note?: string }>(
+      `/v1/${m}/remember`, { method: "POST", body: JSON.stringify(body) }),
+};
+
+/** Live decisions and message updates; returns a function that closes the stream. */
+export function listen(m: string, on: { decision: (d: Decision) => void; message: (msg: Message) => void }) {
+  const source = new EventSource(`/v1/${m}/events`);
+  source.addEventListener("decision", (e) => on.decision(JSON.parse((e as MessageEvent).data)));
+  source.addEventListener("message", (e) => on.message(JSON.parse((e as MessageEvent).data)));
+  return () => source.close();
+}

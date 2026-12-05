@@ -1,0 +1,187 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, ApiError, contextParam, listen, type Catalog, type Decision, type FactRef, type Message } from "../api";
+import { useToast } from "../ui/kit";
+import { attr, firstSentence, iso, ms } from "./format";
+
+export type Page = "overview" | "facts" | "activity" | "connect";
+export type Theme = "system" | "light" | "dark";
+export type Route = { memory: string | null; page: Page; fact: FactRef | null; t: number | null; k: number | null };
+
+const PAGES: Page[] = ["overview", "facts", "activity", "connect"];
+
+/* -------------------------------------------------------------- the URL */
+function parse(hash: string): Route {
+  const [path, query = ""] = hash.replace(/^#\/?/, "").split("?");
+  const [memory, page] = path.split("/");
+  const p = new URLSearchParams(query);
+  const context: Record<string, string> = {};
+  for (const pair of (p.get("context") ?? "").split(",").filter(Boolean)) {
+    const [k, v] = pair.split(":");
+    if (k && v) context[k] = v;
+  }
+  const fact = p.get("entity") && p.get("attribute")
+    ? { entity: p.get("entity")!, attribute: p.get("attribute")!, context, ...(p.get("member") ? { member: p.get("member")! } : {}) }
+    : null;
+  return {
+    memory: memory || null, page: PAGES.includes(page as Page) ? (page as Page) : "overview", fact,
+    t: p.get("t") ? ms(p.get("t")) : null, k: p.get("k") ? ms(p.get("k")) : null,
+  };
+}
+function format(r: Route): string {
+  const p = new URLSearchParams();
+  if (r.page === "facts" && r.fact) {
+    p.set("entity", r.fact.entity);
+    p.set("attribute", r.fact.attribute);
+    if (Object.keys(r.fact.context).length) p.set("context", contextParam(r.fact.context));
+    if (r.fact.member) p.set("member", r.fact.member);
+    if (r.t !== null) p.set("t", iso(r.t));
+    if (r.k !== null) p.set("k", iso(r.k));
+  }
+  const q = p.toString();
+  return `#/${r.memory ?? ""}/${r.page}${q ? `?${q}` : ""}`;
+}
+
+/* ------------------------------------------------------------ the store */
+type Mesh = {
+  route: Route;
+  go: (page: Page) => void;
+  openFact: (f: FactRef, t?: number | null, k?: number | null) => void;
+  /** null means "now": follow the latest clock as new evidence arrives. */
+  setTimes: (t: number | null, k: number | null) => void;
+  memories: string[] | null;
+  /** Re-read the list of memories (after creating one). */
+  reload: () => void;
+  setMemory: (m: string) => void;
+  catalog: Catalog | null;
+  refresh: () => void;
+  /** Refetch everything that depends on the memory's contents. */
+  bump: () => void;
+  problem: string | null;
+  model: string;
+  version: number;
+  decisions: Decision[];
+  inbox: Message[];
+  theme: Theme;
+  setTheme: (t: Theme) => void;
+  remember: boolean;
+  setRemember: (open: boolean) => void;
+  palette: boolean;
+  setPalette: (open: boolean) => void;
+};
+
+const MeshContext = createContext<Mesh | null>(null);
+export const useMesh = () => useContext(MeshContext)!;
+
+function useThemeState(): [Theme, (t: Theme) => void] {
+  const [theme, setTheme] = useState<Theme>((localStorage.getItem("memorymesh-theme") as Theme) || "system");
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const dark = theme === "dark" || (theme === "system" && media.matches);
+      document.documentElement.classList.toggle("dark", dark);
+    };
+    apply();
+    localStorage.setItem("memorymesh-theme", theme);
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [theme]);
+  return [theme, setTheme];
+}
+
+export function MeshProvider({ children }: { children: ReactNode }) {
+  const toast = useToast();
+  const [route, setRoute] = useState<Route>(() => parse(window.location.hash));
+  const [memories, setMemories] = useState<string[] | null>(null);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [model, setModel] = useState("off");
+  const [version, setVersion] = useState(0);
+  const [decisions, setDecisions] = useState<Decision[]>([]);
+  const [inbox, setInbox] = useState<Message[]>([]);
+  const [theme, setTheme] = useThemeState();
+  const [remember, setRemember] = useState(false);
+  const [palette, setPalette] = useState(false);
+  const bump = useRef<number | undefined>(undefined);
+  const memory = route.memory;
+
+  // URL <-> route. Page changes create history entries; moving the clocks does not.
+  const navigate = useCallback((next: Route, push: boolean) => {
+    setRoute(next);
+    const target = format(next);
+    if (target !== window.location.hash) window.history[push ? "pushState" : "replaceState"](null, "", target);
+  }, []);
+  useEffect(() => {
+    const onHash = () => setRoute(parse(window.location.hash));
+    window.addEventListener("popstate", onHash);
+    return () => window.removeEventListener("popstate", onHash);
+  }, []);
+
+  const loadMemories = useCallback(() => {
+    api.memories().then((r) => {
+      const names = r.memories.map((m) => m.tenant);
+      setMemories(names);
+      setProblem(null);
+      setRoute((cur) => {
+        const chosen = cur.memory && names.includes(cur.memory) ? cur.memory : names.includes("fleet") ? "fleet" : names[0] ?? null;
+        const next = { ...cur, memory: chosen };
+        window.history.replaceState(null, "", format(next));
+        return next;
+      });
+    }).catch(() => setProblem("MemoryMesh is not running. Start it with `uv run mm serve` in backend/."));
+  }, []);
+  useEffect(loadMemories, [loadMemories]);
+
+  const refresh = useCallback(() => {
+    if (!memory) return;
+    api.catalog(memory).then((c) => { setCatalog(c); setProblem(null); })
+      .catch((e: ApiError) => setProblem(e.message));
+  }, [memory]);
+  useEffect(() => { setCatalog(null); refresh(); }, [refresh]);
+
+  useEffect(() => {
+    const check = () => api.health().then((h) => setModel(h.local_model)).catch(() => setModel("off"));
+    check();
+    const id = window.setInterval(check, 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Live decisions: the activity feed grows, views that depend on the catalog refetch once things settle.
+  useEffect(() => {
+    if (!memory) return;
+    api.ledger(memory, 120).then((r) => { setDecisions(r.decisions); setInbox(r.inbox); }).catch(() => {});
+    return listen(memory, {
+      decision: (d) => {
+        setDecisions((all) => (all.some((x) => x.seq === d.seq) ? all : [d, ...all].slice(0, 300)));
+        window.clearTimeout(bump.current);
+        bump.current = window.setTimeout(() => { setVersion((v) => v + 1); refresh(); }, 300);
+      },
+      message: (m) => {
+        setInbox((all) => [m, ...all.filter((x) => x.inbox !== m.inbox)].slice(0, 30));
+        if (m.status === "done") toast({ tone: "ok", title: "Message read", text: m.note ?? undefined });
+        if (m.status === "failed") toast({ tone: "bad", title: "Could not read a message", text: m.note ?? undefined });
+      },
+    });
+  }, [memory, refresh, toast]);
+
+  const value = useMemo<Mesh>(() => ({
+    route,
+    go: (page) => navigate({ ...route, page }, true),
+    openFact: (f, t = null, k = null) => navigate({ ...route, page: "facts", fact: f, t, k }, true),
+    setTimes: (t, k) => navigate({ ...route, t, k }, false),
+    memories,
+    reload: loadMemories,
+    setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null }, true),
+    catalog, refresh, bump: () => { setVersion((v) => v + 1); refresh(); }, problem, model, version, decisions, inbox,
+    theme, setTheme, remember, setRemember, palette, setPalette,
+  }), [route, navigate, memories, loadMemories, catalog, refresh, problem, model, version, decisions, inbox, theme, setTheme, remember, palette]);
+
+  return <MeshContext.Provider value={value}>{children}</MeshContext.Provider>;
+}
+
+/** A decision as one line: "pay-api-01 · Default Python" and what happened. */
+export function describe(d: Decision): { subject: string; what: string } {
+  return {
+    subject: d.fact ? `${d.fact.entity} · ${attr(d.fact.attribute)}` : d.observation,
+    what: firstSentence(d.reason),
+  };
+}

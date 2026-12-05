@@ -29,7 +29,8 @@ from .policy import AttributeSpec
 def fmt_time(t: datetime | None) -> str:
     if t is None:
         return "open"
-    return t.strftime("%d %b %Y %H:%M") if (t.hour or t.minute) else t.strftime("%d %b %Y")
+    day = f"{t:%a} {t.day} {t:%b %Y}"  # "Wed 2 Dec 2026", as the UI writes dates
+    return f"{day} {t:%H:%M}" if (t.hour or t.minute) else day
 
 
 def show(claim: Claim, spec: AttributeSpec) -> str:

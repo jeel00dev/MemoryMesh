@@ -370,7 +370,10 @@ class MeshService:
             "attributes": [{"name": name, "description": spec.description, "cardinality": spec.cardinality,
                             "context": spec.scope_dims, "required_context": spec.required_scope,
                             "derived": spec.derived,
-                            "derived_from": [d.premise for d in pack.derivations_to(name)]}
+                            "derived_from": [d.premise for d in pack.derivations_to(name)],
+                            # the weight a source needs: to count as support, to set a first value, to change one
+                            "thresholds": {"counts": spec.min_authority, "first_value": spec.establish_min,
+                                           "change": spec.change_min}}
                            for name, spec in pack.attributes.items()],
             "subjects": [{"entity": e, "name": names.get(e, e), "facts": facts} for e, facts in sorted(subjects.items())],
             "questions": questions,
