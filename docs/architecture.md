@@ -142,11 +142,11 @@ Copies are listed but never counted as independent. A calibrated probability nee
 | One belief per key and time | GiST exclusion constraint `belief_no_overlap` |
 | Every decision is explained | Each decision stores a rule id, a reason and its policy version. `test_every_decision_rule_is_exercised` covers all 19 rule ids |
 | Expected answers on the research fixture | `scenarios/server-a.yaml`: the six questions of the research trace plus three more, 22 checks |
-| Incremental writes store what full recomputation stores | `test_incremental.py`: random histories (backdated, simultaneous and copied evidence, disputes, amendments before and after what they amend, retractions, plans, explicit ends, multi-valued attributes, missing context) are written by an incremental and by a full-recompute engine. Beliefs with their known-time history, evidence links, claim statuses, decisions and checkpoints must be identical: 12 histories per test run, plus a 300-reading history. During development, 210 more histories (150 of 30 observations, 60 of 80) were also identical |
+| Incremental writes store what full recomputation stores | `test_incremental.py`: random histories (backdated, simultaneous and copied evidence, disputes, amendments before and after what they amend, retractions, plans, explicit ends, multi-valued attributes, missing context) are written by an incremental and by a full-recompute engine. Beliefs with their known-time history, evidence links, claim statuses, decisions and checkpoints must be identical: 12 histories per test run, plus a 300-reading history. During development, 270 more random histories of 30 to 80 observations were also identical |
 
 ## 7. Scale
 
-**Why it partitions.** Direct conflicts exist only within one key, so data can be sharded by tenant and entity with no cross-shard transaction on the write path. Writers lock per key, so two writes to the same fact never race and writes to different facts proceed in parallel. Derived effects stay on the same entity and context.
+**Why it partitions.** Direct conflicts exist only within one key, so data can be sharded by tenant and entity with no cross-shard transaction on the write path. A write locks its tenant, because a tenant's recorded time only moves forward, and the keys it touches. Different tenants are written in parallel; within one tenant, writes run one at a time for now (§10). Derived effects stay on the same entity and context.
 
 **Why it stays cheap.** Language-model cost (from 0.4) grows with *new observations*, not with *questions × history*. Duplicates and copies are detected by hash and origin, and structured sources and rule-decided conflicts use no model at all. Questions are index lookups. Graph views, search indexes and caches are projections that can be rebuilt from the observation log.
 
@@ -159,12 +159,23 @@ Copies are listed but never counted as independent. A calibrated probability nee
 | Point question (SQL only) | p50 ≈ 0.5–0.8 ms, including the network round trip |
 | Fleet question ("which servers ran 3.10 in prod on day 20, as known on day 25?") | One query over 5,000 belief rows, 30–100 ms across runs on a busy laptop |
 
-The engine logic is cheap; the cost is I/O orchestration. The levers, in order, for checkpoint 0.6:
+**History depth (checkpoint 0.5).** `backend/bench/history_depth.py` writes 2,000 observations to one fact. 0.4 and 0.5 ran back to back on the same machine, each on a fresh database, with a Blender render taking much of the CPU during both (load average 5–10):
+
+| Per write, first 250 → last 250 writes | 0.4 | 0.5 |
+|---|---|---|
+| Repeated identical readings | 16 → 130 ms | 9.5 → 9.1 ms |
+| A value change every day | 30 → 375 ms | 11 → 18 ms (a step near write 750, flat after) |
+| Belief storage, repeated readings | 4,000 rows, 88.7 MB | 2 rows; links and checkpoints 0.7 MB |
+| Fresh facts, `bench/smoke.py` median | 6.6 ms | 9.2 ms |
+
+A load-independent check counted the database pages each per-write query reads at 300 and at 2,000 changes: checkpoint lookup 3 and 3, claims to reprocess 5 and 5, and the overlap check the exclusion constraint runs on every insert 15 and 12. Reading current beliefs in index order matters: left to its row estimates, PostgreSQL read every current belief of the fact (387 pages at 2,000 changes) instead of 3.
+
+The engine logic is cheap; the cost is I/O orchestration. The levers, in order, for checkpoint 0.7:
 
 1. Batch ingestion: many observations per transaction, with set-based loads and writes.
 2. A server-side write function: one round trip per observation.
 3. Parallel writers partitioned by key, with a pooled connection per writer.
-4. Incremental recomputation from the affected time, for keys with very long histories.
+4. Incremental recomputation from the affected time (done in 0.5).
 5. A fleet-query index on (tenant, attribute, value).
 
 The [scale protocol](research/solutions/scale-protocol.md) defines the 100k / 1M / 10M-version runs and the baselines.
@@ -225,5 +236,7 @@ How to read this table:
 - Extraction speed depends on free CPU. With a Blender render using about 10 of 12 threads, a message took about 24 s; cached messages are instant.
 - Derivation rules are value maps over one premise. Rules over several premises, and agent-recorded decisions with premises checked at read time, are planned. A derived attribute with several rules is recomputed over its whole timeline when a premise changes; with one rule, only from the changed range.
 - A write costs what it changes. Evidence backdated far into a long history therefore costs in proportion to the history after its effective time.
+- The bookkeeping that keeps long histories cheap (checkpoints and evidence links) makes a write to a brand-new fact about 2.5 ms slower than in 0.4. Fewer round trips per write (§7) is the remedy.
+- A question asked with an earlier known-by time uses the GiST index on (valid, known). On a database dominated by one long-history fact, PostgreSQL's estimates for range conditions led it to scan the table instead (about 0.4–1.3 ms at 5,000 rows). With many facts the index is selective; this needs a check at the 0.7 scale runs.
 - Writes take a per-tenant lock to keep `recorded_at` monotonic. Scale-out moves this to per-key ordering with a hybrid logical clock.
 - Access control is not yet enforced at read time. The schema keeps provenance per claim so permissions can be applied through derived answers ([research](research/foundations.md#7-historical-facts-and-current-permissions)).

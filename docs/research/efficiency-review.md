@@ -92,6 +92,25 @@ LEDGER is the closest published design: a model proposes, rules decide. Memvara 
 - Run a randomized differential test where incremental equals full recompute on random histories, including backdated evidence, amendments, retractions, copies and disputes. Run the existing 42 tests, including the arrival-order property, unchanged.
 - Rerun `bench/smoke.py` at 1,000 servers to check that writes to fresh facts did not get slower.
 
+## 8. Result in checkpoint 0.5
+
+Fixes 1–3 of §5 were implemented: resumable sweeps with checkpoints, evidence links instead of evidence lists in beliefs, and range-limited beliefs and derived conclusions with early cutoff. An engine that recomputes everything is kept as the reference, and random histories must give identical stored state in both modes ([architecture §6](../architecture.md#6-guarantees-and-how-they-are-checked)).
+
+Same benchmark, 0.4 and 0.5 back to back on the same machine and load:
+
+| Per write, first 250 → last 250 of 2,000 writes to one fact | 0.4 | 0.5 |
+|---|---|---|
+| Repeated identical readings | 16 → 130 ms | 9.5 → 9.1 ms |
+| A value change every day | 30 → 375 ms | 11 → 18 ms |
+| Belief storage, repeated readings | 4,000 rows, 88.7 MB | 2 rows; links and checkpoints 0.7 MB |
+| Brand-new facts (`bench/smoke.py` median) | 6.6 ms | 9.2 ms |
+
+What it cost and what remains:
+
+- **Short histories pay more.** A write to a fact with a few observations is about 2.5 ms slower because of the checkpoint and link bookkeeping. On a single fact, 0.5 is already faster within its first 250 writes. Fix 4 (fewer round trips) is the remedy and moves to checkpoint 0.7.
+- **The planner needed help.** PostgreSQL's estimates for range conditions made it read every current belief of a long-history fact instead of using an index. Reading in index order fixed writes and latest-knowledge reads. A question at an earlier known-by time still falls back to a table scan on a database dominated by one long history; it needs a check at scale.
+- **Fix 5 (the model off the write path) is not done** and belongs with the API in checkpoint 0.6.
+
 ## Sources
 
 - Zhou et al., [Are We Ready For An Agent-Native Memory System?](https://arxiv.org/abs/2606.24775), June 2026 preprint: §4.3 Table 2, §4.5 Figure 11, Findings 3, 5 and 6.

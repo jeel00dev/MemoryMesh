@@ -106,22 +106,27 @@ class Memory:
         self.packs = packs
 
     def pack_for(self, tenant: str) -> DomainPack:
+        return self._tenant(tenant)[0]
+
+    def _tenant(self, tenant: str) -> tuple[DomainPack, datetime | None]:
+        """The tenant's domain pack and its latest recorded time."""
         row = self.store.tenant(tenant)
         if row is None:
             raise KeyError(f"unknown tenant {tenant!r}")
-        return self.packs[row["pack"]]
+        return self.packs[row["pack"]], row["last_recorded_at"]
 
     # ------------------------------------------------------------- questions
     def ask(self, tenant: str, entity: str, attribute: str, scope: dict[str, str] | None = None, *,
             valid_at: datetime | None = None, known_by: datetime | None = None,
             member: str | None = None) -> list[Answer]:
         """Answer for one context, or one answer per matching context when the question is underspecified."""
-        pack = self.pack_for(tenant)
+        pack, clock = self._tenant(tenant)
         spec = pack.attribute(attribute)
         entity = self.store.resolve_entity(tenant, entity)
         scope = dict(scope or {})
         valid_at = utc(valid_at) if valid_at else _now()
         known_by = utc(known_by) if known_by else _now()
+        latest = clock is None or known_by >= clock  # nothing was recorded after known_by
 
         if spec.derived:
             keys = self._derived_keys(tenant, pack, entity, attribute, scope)
@@ -131,16 +136,16 @@ class Memory:
 
         if spec.cardinality == "many":
             keys = [k for k in keys if member is None or k.member == member]
-            answers = [self._answer(tenant, pack, k, valid_at, known_by) for k in keys]
+            answers = [self._answer(tenant, pack, k, valid_at, known_by, latest) for k in keys]
             known = [a for a in answers if a.status != "unknown"]
             return known or [self._answer(tenant, pack, Key.make(entity, attribute, scope, member or ""),
-                                          valid_at, known_by)]
+                                          valid_at, known_by, latest)]
 
         exact = scope_key(scope)
         if not keys or exact in {k.scope_key for k in keys}:
             keys = [Key(entity, attribute, exact)]  # one context, possibly with no evidence yet
         # Otherwise the question left out context: answer once per matching context.
-        return [self._answer(tenant, pack, k, valid_at, known_by) for k in keys]
+        return [self._answer(tenant, pack, k, valid_at, known_by, latest) for k in keys]
 
     def _derived_keys(self, tenant: str, pack: DomainPack, entity: str, attribute: str,
                       scope: dict[str, str]) -> list[Key]:
@@ -165,14 +170,15 @@ class Memory:
             ))
         return out
 
-    def _answer(self, tenant: str, pack: DomainPack, key: Key, valid_at: datetime, known_by: datetime) -> Answer:
+    def _answer(self, tenant: str, pack: DomainPack, key: Key, valid_at: datetime, known_by: datetime,
+                latest: bool = False) -> Answer:
         spec = pack.attribute(key.attribute)
-        row = self.store.belief_at(tenant, key, valid_at, known_by)
+        row = self.store.belief_at(tenant, key, valid_at, known_by, current=latest)
         answer = Answer(entity=key.entity, attribute=key.attribute, scope=key.scope, member=key.member or None,
                         valid_at=valid_at, known_by=known_by, status="unknown", derived=spec.derived)
         answer.plans = self._plans(tenant, key, valid_at, known_by)
         if row is None:
-            answer.explanation = self._explain_unknown(tenant, pack, key, valid_at, known_by)
+            answer.explanation = self._explain_unknown(tenant, pack, key, valid_at, known_by, latest)
             return answer
 
         answer.status = row["status"]
@@ -278,12 +284,13 @@ class Memory:
         return text
 
     def _explain_unknown(self, tenant: str, pack: DomainPack, key: Key, valid_at: datetime,
-                         known_by: datetime) -> str:
+                         known_by: datetime, latest: bool = False) -> str:
         spec = pack.attribute(key.attribute)
         if spec.derived:
             reasons = []
             for rule in pack.derivations_to(key.attribute):
-                premise = self._answer(tenant, pack, Key(key.entity, rule.premise, key.scope_key), valid_at, known_by)
+                premise = self._answer(tenant, pack, Key(key.entity, rule.premise, key.scope_key), valid_at, known_by,
+                                       latest)
                 if premise.status == "disputed":
                     reasons.append(f"premise {rule.premise} is disputed "
                                    f"({' vs '.join(str(x.value) for x in premise.alternatives)}), and rule {rule.id} "
@@ -336,7 +343,10 @@ class Memory:
     def find(self, tenant: str, attribute: str, value: Any, scope: dict[str, str] | None = None, *,
              valid_at: datetime | None = None, known_by: datetime | None = None) -> list[dict[str, Any]]:
         """Which entities hold `value` for `attribute` (fleet-wide question, one index scan)."""
+        _, clock = self._tenant(tenant)
+        known_by = utc(known_by) if known_by else _now()
         rows = self.store.find(tenant, attribute, value, scope_key(scope) if scope is not None else None,
-                               utc(valid_at) if valid_at else _now(), utc(known_by) if known_by else _now())
+                               utc(valid_at) if valid_at else _now(), known_by,
+                               current=clock is None or known_by >= clock)
         return [{"entity": r["entity_id"], "scope": parse_scope_key(r["scope_key"]), "since": r["valid"].lower}
                 for r in rows]

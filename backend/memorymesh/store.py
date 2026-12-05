@@ -19,6 +19,9 @@ from .timeline import Seed
 
 DEFAULT_DSN = "postgresql://memorymesh:memorymesh@127.0.0.1:5433/memorymesh"
 SCHEMA_VERSION = "2"
+_END = "coalesce(upper(valid), 'infinity'::timestamptz)"  # matches the belief_current_end index
+_KEY = "tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s AND member = %s"
+_FEW = 64  # current beliefs one write usually touches, read in index order
 
 _TABLES_BY_DEPENDENCY = ("checkpoint", "evidence", "belief", "decision", "claim", "observation", "entity_alias",
                          "entity", "source", "tenant")
@@ -372,27 +375,38 @@ class Store:
         return self.conn.execute(sql + " ORDER BY seq", params).fetchall()
 
     # --------------------------------------------------------------- beliefs
+    def _current(self, tenant: str, key: Key, since: datetime | None, columns: str = "*") -> list[dict[str, Any]]:
+        """Current beliefs of `key` overlapping [since, ∞), in valid-time order.
+
+        Reading in index order with a limit makes the planner use belief_current_end even
+        for a key with a long history, where its row estimates for range conditions would
+        otherwise favour reading every current row of the attribute. Usually one or two
+        beliefs qualify; only a far-reaching change needs the unlimited second read.
+        """
+        sql = f"SELECT {columns} FROM belief WHERE {_KEY} AND upper_inf(known)"
+        params: list[Any] = [tenant, key.entity, key.attribute, key.scope_key, key.member]
+        if since is not None:
+            sql += f" AND {_END} > %s"
+            params.append(since)
+        rows = self.conn.execute(f"{sql} ORDER BY {_END} LIMIT {_FEW}", params).fetchall()
+        if len(rows) == _FEW:
+            rows = self.conn.execute(f"{sql} ORDER BY {_END}", params).fetchall()
+        return sorted(rows, key=lambda r: r["valid"].lower)
+
     def current_intervals(self, tenant: str, key: Key, since: datetime | None = None) -> list[Interval]:
         """Current beliefs of `key`; with `since`, only those overlapping [since, ∞)."""
-        rows = self.conn.execute(
-            """SELECT * FROM belief WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s
-               AND member = %s AND known @> 'infinity'::timestamptz AND valid && tstzrange(%s, NULL)
-               ORDER BY lower(valid)""",
-            (tenant, key.entity, key.attribute, key.scope_key, key.member, since),
-        ).fetchall()
-        return [interval_from_row(r) for r in rows]
+        return [interval_from_row(r) for r in self._current(tenant, key, since)]
 
     def derived_start_before(self, tenant: str, key: Key, t: datetime) -> datetime | None:
         """Start of the current belief that covers or ends exactly at `t` (it may merge with what follows)."""
+        # Current beliefs never overlap, so the first one ending at or after `t` is the one that covers
+        # or ends at `t`, if it starts before `t`.
         row = self.conn.execute(
-            """SELECT lower(valid) AS start FROM belief WHERE tenant = %(t)s AND entity_id = %(e)s
-               AND attribute = %(a)s AND scope_key = %(s)s AND member = %(m)s
-               AND known @> 'infinity'::timestamptz AND lower(valid) < %(at)s
-               AND (valid && tstzrange(%(at)s, %(at)s, '[]') OR valid -|- tstzrange(%(at)s, NULL, '[)'))
-               ORDER BY lower(valid) DESC LIMIT 1""",
-            {"t": tenant, "e": key.entity, "a": key.attribute, "s": key.scope_key, "m": key.member, "at": t},
+            f"""SELECT lower(valid) AS start FROM belief WHERE {_KEY} AND upper_inf(known) AND {_END} >= %s
+                ORDER BY {_END} LIMIT 1""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member, t),
         ).fetchone()
-        return row["start"] if row else None
+        return row["start"] if row and row["start"] < t else None
 
     def materialize(self, tenant: str, key: Key, intervals: list[Interval], known_from: datetime,
                     derived: bool = False, since: datetime | None = None) -> tuple[list[Interval], list[Interval]]:
@@ -403,12 +417,7 @@ class Store:
         that stop holding get their `known` range closed rather than deleted, so every
         earlier state stays queryable.
         """
-        rows = self.conn.execute(
-            """SELECT belief.*, lower(known) AS known_from FROM belief
-               WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s AND member = %s
-               AND known @> 'infinity'::timestamptz AND valid && tstzrange(%s, NULL)""",
-            (tenant, key.entity, key.attribute, key.scope_key, key.member, since),
-        ).fetchall()
+        rows = self._current(tenant, key, since, columns="belief.*, lower(known) AS known_from")
         current = {r["signature"]: r for r in rows}
         wanted = {iv.signature(): iv for iv in intervals}
         closed: list[Interval] = []
@@ -517,11 +526,23 @@ class Store:
             (tenant, key.entity, key.attribute, key.scope_key, key.member, valid, known_by),
         ).fetchall()
 
-    def belief_at(self, tenant: str, key: Key, valid_at: datetime, known_by: datetime) -> dict[str, Any] | None:
+    def belief_at(self, tenant: str, key: Key, valid_at: datetime, known_by: datetime,
+                  current: bool = False) -> dict[str, Any] | None:
+        """The belief of `key` at `valid_at` as known at `known_by`.
+
+        `current` says that `known_by` is at or after the tenant's latest recorded time, so the
+        current beliefs are exactly those known then: a B-tree lookup instead of a 2-D range search.
+        """
+        same_key = (tenant, key.entity, key.attribute, key.scope_key, key.member)
+        if current:
+            row = self.conn.execute(
+                f"SELECT * FROM belief WHERE {_KEY} AND upper_inf(known) AND {_END} > %s ORDER BY {_END} LIMIT 1",
+                (*same_key, valid_at),
+            ).fetchone()
+            return row if row and row["valid"].lower <= valid_at else None
         return self.conn.execute(
-            """SELECT * FROM belief WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s
-               AND member = %s AND valid @> %s::timestamptz AND known @> %s::timestamptz""",
-            (tenant, key.entity, key.attribute, key.scope_key, key.member, valid_at, known_by),
+            f"SELECT * FROM belief WHERE {_KEY} AND valid @> %s::timestamptz AND known @> %s::timestamptz",
+            (*same_key, valid_at, known_by),
         ).fetchone()
 
     def beliefs_at(self, tenant: str, entity: str, attribute: str, valid_at: datetime,
@@ -556,10 +577,12 @@ class Store:
         ).fetchall()
 
     def find(self, tenant: str, attribute: str, value: Any, scope_key: str | None, valid_at: datetime,
-             known_by: datetime) -> list[dict[str, Any]]:
+             known_by: datetime, current: bool = False) -> list[dict[str, Any]]:
         sql = """SELECT * FROM belief WHERE tenant = %s AND attribute = %s AND status = 'accepted'
-                 AND value = %s AND valid @> %s::timestamptz AND known @> %s::timestamptz"""
-        params: list[Any] = [tenant, attribute, Jsonb(value), valid_at, known_by]
+                 AND value = %s AND valid @> %s::timestamptz"""
+        # With the latest knowledge, current beliefs are exactly those known (belief_current index).
+        sql += " AND upper_inf(known)" if current else " AND known @> %s::timestamptz"
+        params: list[Any] = [tenant, attribute, Jsonb(value), valid_at] + ([] if current else [known_by])
         if scope_key is not None:
             sql += " AND scope_key = %s"
             params.append(scope_key)

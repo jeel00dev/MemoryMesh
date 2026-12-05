@@ -154,6 +154,12 @@ CREATE TABLE IF NOT EXISTS belief (
         valid WITH &&, known WITH &&
     )
 );
+-- Current beliefs of one key by where they end. "What holds from time X on" and reads with the latest
+-- knowledge become B-tree range scans, however long the key's history (the GiST index above serves
+-- reads at earlier known times).
+CREATE INDEX IF NOT EXISTS belief_current_end ON belief
+    (tenant, entity_id, attribute, scope_key, member, (coalesce(upper(valid), 'infinity'::timestamptz)))
+    WHERE upper_inf(known);
 -- Current-state queries across many entities ("which servers run 3.10 in prod now?").
 CREATE INDEX IF NOT EXISTS belief_current ON belief (tenant, attribute, scope_key) WHERE upper_inf(known);
 

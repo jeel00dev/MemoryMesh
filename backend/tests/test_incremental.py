@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 from memorymesh.engine import Engine
 from memorymesh.inputs import ClaimIn, ObservationIn
-from memorymesh.model import Modality
+from memorymesh.model import Key, Modality
 from memorymesh.store import Store, connect
 
 SOURCES = {
@@ -116,8 +116,8 @@ def stored_state(store: Store, tenant: str) -> dict[str, list]:
 
 
 def assert_same(incremental: dict, full: dict, label: str) -> None:
-    for table in full:
-        a, b = incremental[table], full[table]
+    for table, b in full.items():
+        a = incremental[table]
         if a != b:
             first = next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
             raise AssertionError(
@@ -136,8 +136,27 @@ def run_both(dsn: str, packs, events: list[ObservationIn], label: str) -> None:
             for name, engine in engines.items():
                 engine.ingest(f"{label}-{name}", event)
         assert_same(stored_state(store, f"{label}-inc"), stored_state(store, f"{label}-full"), label)
+        assert_reads_agree(store, f"{label}-inc")
         for name in engines:
             store.drop_tenant(f"{label}-{name}")
+
+
+def assert_reads_agree(store: Store, tenant: str) -> None:
+    """Reads with the latest knowledge use current beliefs; they must equal the general 2-D lookup."""
+    now = datetime(2030, 1, 1, tzinfo=UTC)
+    keys = store.conn.execute("SELECT DISTINCT entity_id, attribute, scope_key, member FROM belief WHERE tenant = %s",
+                              (tenant,)).fetchall()
+    for k in keys:
+        key = Key(k["entity_id"], k["attribute"], k["scope_key"], k["member"])
+        bounds = store.conn.execute(
+            "SELECT lower(valid) AS lo, upper(valid) AS hi FROM belief WHERE tenant = %s AND entity_id = %s "
+            "AND attribute = %s AND scope_key = %s AND member = %s", (tenant, *k.values())).fetchall()
+        points = {b["lo"] for b in bounds} | {b["hi"] for b in bounds if b["hi"]}
+        points |= {t - timedelta(seconds=1) for t in points} | {T0 - timedelta(days=1)}
+        for t in sorted(points):
+            fast = store.belief_at(tenant, key, t, now, current=True)
+            general = store.belief_at(tenant, key, t, now)
+            assert (fast or {}).get("id") == (general or {}).get("id"), (tenant, key, t)
 
 
 def test_incremental_writes_store_exactly_what_full_recomputation_stores(dsn, packs):
