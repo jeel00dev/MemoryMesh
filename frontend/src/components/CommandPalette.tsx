@@ -1,4 +1,4 @@
-import { Activity, CornerDownLeft, LayoutGrid, ListTree, Monitor, Moon, Plug, Plus, Search, Sun } from "lucide-react";
+import { Activity, CornerDownLeft, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, Search, Sun } from "lucide-react";
 import { Dialog, VisuallyHidden } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { FactRef } from "../api";
@@ -10,7 +10,7 @@ type Item = { id: string; group: string; label: ReactNode; text: string; hint?: 
 
 export function CommandPalette() {
   const mesh = useMesh();
-  const { palette, setPalette, catalog, go, openFact, setRemember, setTheme } = mesh;
+  const { palette, setPalette, catalog, go, openFact, openGraph, setRemember, setTheme } = mesh;
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const list = useRef<HTMLDivElement>(null);
@@ -22,6 +22,7 @@ export function CommandPalette() {
     const pages: Item[] = [
       { id: "p-overview", group: "Go to", label: "Overview", text: "overview home", icon: <LayoutGrid size={16} />, run: close(() => go("overview")) },
       { id: "p-facts", group: "Go to", label: "Facts", text: "facts subjects", icon: <ListTree size={16} />, run: close(() => go("facts")) },
+      { id: "p-graph", group: "Go to", label: "Graph", text: "graph lineage provenance network memory", icon: <Network size={16} />, run: close(() => openGraph(null)) },
       { id: "p-activity", group: "Go to", label: "Activity", text: "activity decisions ledger", icon: <Activity size={16} />, run: close(() => go("activity")) },
       { id: "p-connect", group: "Go to", label: "Connect", text: "connect mcp api agent setup", icon: <Plug size={16} />, run: close(() => go("connect")) },
     ];
@@ -42,13 +43,18 @@ export function CommandPalette() {
         icon: <ListTree size={16} />, run: close(() => openFact(ref)),
       };
     }));
-    return [...pages, ...actions, ...facts];
-  }, [catalog, go, openFact, setPalette, setRemember, setTheme]);
+    const lineages: Item[] = (catalog?.subjects ?? []).map((s) => ({
+      id: `l-${s.entity}`, group: "Lineage graphs", label: <><b>{s.name}</b><span className="muted"> · sources, evidence and conclusions</span></>,
+      text: `${s.entity} ${s.name} graph lineage provenance`.toLowerCase(), icon: <Network size={16} />, run: close(() => openGraph(s.entity)),
+    }));
+    return [...pages, ...actions, ...facts, ...lineages];
+  }, [catalog, go, openFact, openGraph, setPalette, setRemember, setTheme]);
 
   const shown = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = items.filter((i) => words.every((w) => i.text.includes(w) || i.id.toLowerCase().includes(w)));
-    return words.length ? hits.slice(0, 40) : hits.filter((i) => i.group !== "Facts").concat(hits.filter((i) => i.group === "Facts").slice(0, 6));
+    return words.length ? hits.slice(0, 40)
+      : hits.filter((i) => i.group !== "Facts" && i.group !== "Lineage graphs").concat(hits.filter((i) => i.group === "Facts").slice(0, 6));
   }, [items, q]);
 
   useEffect(() => { setActive(0); }, [q]);

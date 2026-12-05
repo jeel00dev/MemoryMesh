@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Code2, CornerDownRight, ListTree, Pause, Play, Plus, RotateCcw, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Code2, CornerDownRight, ListTree, Network, Pause, Play, Plus, RotateCcw, Search } from "lucide-react";
 import { Tabs } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, contextParam, type Answer, type Catalog, type Decision, type Exhibit, type FactRef, type History } from "../api";
@@ -82,7 +82,7 @@ function FactList({ catalog, selected, onSelect }: { catalog: Catalog; selected:
 
 /* ---------------------------------------------------------------- detail */
 function FactDetail({ fact }: { fact: FactRef }) {
-  const { route, setTimes, version, catalog, setRemember, openFact } = useMesh();
+  const { route, setTimes, version, catalog, setRemember, openFact, openGraph } = useMesh();
   const memory = route.memory!;
   const toast = useToast();
   const [history, setHistory] = useState<History | null>(null);
@@ -166,6 +166,7 @@ function FactDetail({ fact }: { fact: FactRef }) {
           </div>
           <div className="row">
             <Tip content="Copy as an API call"><Button icon variant="ghost" onClick={copyCall} aria-label="Copy as an API call"><Code2 size={16} /></Button></Tip>
+            <Tip content={`Lineage graph of ${fact.entity}`}><Button icon variant="ghost" onClick={() => openGraph(fact.entity)} aria-label="Lineage graph"><Network size={16} /></Button></Tip>
             {!history.derived && <Button variant="secondary" onClick={() => setRemember(true)}><Plus size={15} /> Add evidence</Button>}
           </div>
         </div>

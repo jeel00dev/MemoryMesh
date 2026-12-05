@@ -173,6 +173,11 @@ def create_app(dsn: str | None = None, packs_dir: Path | None = None, ui_dir: Pa
         """What this memory holds now, its sources, and the vocabulary of its domain."""
         return m.catalog(tenant)
 
+    @app.get("/v1/{tenant}/graph", tags=["memory"], dependencies=guard)
+    def graph(m: Mesh, tenant: str) -> dict:
+        """The whole memory as a graph: which sources made how many claims about which subjects, by status."""
+        return m.graph(tenant)
+
     @app.get("/v1/{tenant}/lineage", tags=["memory"], dependencies=guard)
     def lineage(m: Mesh, tenant: str, entity: str) -> dict:
         """Sources, evidence, facts and conclusions about one subject, and how they connect."""

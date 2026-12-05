@@ -3,11 +3,11 @@ import { api, ApiError, contextParam, listen, type Catalog, type Decision, type 
 import { useToast } from "../ui/kit";
 import { attr, firstSentence, iso, ms } from "./format";
 
-export type Page = "overview" | "facts" | "activity" | "connect";
+export type Page = "overview" | "facts" | "graph" | "activity" | "connect";
 export type Theme = "system" | "light" | "dark";
-export type Route = { memory: string | null; page: Page; fact: FactRef | null; t: number | null; k: number | null };
+export type Route = { memory: string | null; page: Page; fact: FactRef | null; t: number | null; k: number | null; subject: string | null };
 
-const PAGES: Page[] = ["overview", "facts", "activity", "connect"];
+const PAGES: Page[] = ["overview", "facts", "graph", "activity", "connect"];
 
 /* -------------------------------------------------------------- the URL */
 function parse(hash: string): Route {
@@ -25,6 +25,7 @@ function parse(hash: string): Route {
   return {
     memory: memory || null, page: PAGES.includes(page as Page) ? (page as Page) : "overview", fact,
     t: p.get("t") ? ms(p.get("t")) : null, k: p.get("k") ? ms(p.get("k")) : null,
+    subject: p.get("subject"),
   };
 }
 function format(r: Route): string {
@@ -37,6 +38,7 @@ function format(r: Route): string {
     if (r.t !== null) p.set("t", iso(r.t));
     if (r.k !== null) p.set("k", iso(r.k));
   }
+  if (r.page === "graph" && r.subject) p.set("subject", r.subject);
   const q = p.toString();
   return `#/${r.memory ?? ""}/${r.page}${q ? `?${q}` : ""}`;
 }
@@ -48,6 +50,8 @@ type Mesh = {
   openFact: (f: FactRef, t?: number | null, k?: number | null) => void;
   /** null means "now": follow the latest clock as new evidence arrives. */
   setTimes: (t: number | null, k: number | null) => void;
+  /** The graph page: the whole memory (null) or one subject's lineage. */
+  openGraph: (subject: string | null) => void;
   memories: string[] | null;
   /** Re-read the list of memories (after creating one). */
   reload: () => void;
@@ -168,9 +172,10 @@ export function MeshProvider({ children }: { children: ReactNode }) {
     go: (page) => navigate({ ...route, page }, true),
     openFact: (f, t = null, k = null) => navigate({ ...route, page: "facts", fact: f, t, k }, true),
     setTimes: (t, k) => navigate({ ...route, t, k }, false),
+    openGraph: (subject) => navigate({ ...route, page: "graph", subject }, true),
     memories,
     reload: loadMemories,
-    setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null }, true),
+    setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null, subject: null }, true),
     catalog, refresh, bump: () => { setVersion((v) => v + 1); refresh(); }, problem, model, version, decisions, inbox,
     theme, setTheme, remember, setRemember, palette, setPalette,
   }), [route, navigate, memories, loadMemories, catalog, refresh, problem, model, version, decisions, inbox, theme, setTheme, remember, palette]);

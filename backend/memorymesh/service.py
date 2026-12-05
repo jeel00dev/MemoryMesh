@@ -386,6 +386,24 @@ class MeshService:
                 "inbox": [_inbox_view(r) for r in self.store.inbox_recent(tenant)]}
 
     # ------------------------------------------------------------- lineage
+    def graph(self, tenant: str) -> dict[str, Any]:
+        """The whole memory as a graph: sources, subjects, and how many claims each source made about each
+        subject, by status. `lineage` expands one subject into its evidence, facts and conclusions."""
+        pack = self._pack(tenant)
+        names = {e["id"]: e["name"] for e in self.store.entities(tenant)}
+        links: dict[tuple[str, str], dict[str, Any]] = {}
+        for r in self.store.source_subject_links(tenant):
+            link = links.setdefault((r["source_id"], r["entity_id"]), {
+                "source": r["source_id"], "entity": r["entity_id"], "claims": 0, "statuses": {},
+                "last_recorded": r["last_recorded"]})
+            link["claims"] += r["claims"]
+            link["statuses"][r["status"]] = r["claims"]
+            link["last_recorded"] = max(link["last_recorded"], r["last_recorded"])
+        sources = [{"id": s["id"], "name": s["name"], "kind": s["kind"],
+                    "authority": pack.source_kinds[s["kind"]].authority} for s in self.store.sources(tenant)]
+        subjects = [{"entity": e, "name": names.get(e, e)} for e in sorted({e for _, e in links})]
+        return {"sources": sources, "subjects": subjects, "links": list(links.values())}
+
     def lineage(self, tenant: str, entity: str) -> dict[str, Any]:
         pack = self._pack(tenant)
         entity = self.store.resolve_entity(tenant, entity)

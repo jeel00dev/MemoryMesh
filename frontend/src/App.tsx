@@ -1,4 +1,4 @@
-import { Activity, Check, ChevronsUpDown, LayoutGrid, ListTree, Monitor, Moon, Plug, Plus, RotateCcw, Search, Sun, Unplug } from "lucide-react";
+import { Activity, Check, ChevronsUpDown, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, RotateCcw, Search, Sun, Unplug } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useState } from "react";
 import { api } from "./api";
@@ -8,6 +8,7 @@ import { useMesh, type Page, type Theme } from "./lib/mesh";
 import { ActivityPage } from "./pages/Activity";
 import { ConnectPage } from "./pages/Connect";
 import { FactsPage } from "./pages/Facts";
+import { GraphPage } from "./pages/Graph";
 import { OverviewPage } from "./pages/Overview";
 import { Mark } from "./ui/brand";
 import { Button, Dot, Kbd, MOD, Tip, useToast } from "./ui/kit";
@@ -15,6 +16,7 @@ import { Button, Dot, Kbd, MOD, Tip, useToast } from "./ui/kit";
 const NAV: { page: Page; label: string; icon: typeof LayoutGrid }[] = [
   { page: "overview", label: "Overview", icon: LayoutGrid },
   { page: "facts", label: "Facts", icon: ListTree },
+  { page: "graph", label: "Graph", icon: Network },
   { page: "activity", label: "Activity", icon: Activity },
   { page: "connect", label: "Connect", icon: Plug },
 ];
@@ -58,6 +60,7 @@ export function App() {
         <div className="content">
           {route.page === "overview" && <OverviewPage />}
           {route.page === "facts" && <FactsPage />}
+          {route.page === "graph" && <GraphPage />}
           {route.page === "activity" && <ActivityPage />}
           {route.page === "connect" && <ConnectPage />}
         </div>

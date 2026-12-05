@@ -93,6 +93,17 @@ def test_remember_decides_typed_facts_and_queues_text(client):
     assert item["status"] == "queued" and item["text"].startswith("cache-01")
 
 
+def test_graph_links_sources_to_subjects_by_status(client):
+    g = client.get(f"/v1/{MEMORY}/graph").json()
+    assert len(g["subjects"]) == 10 and {s["id"] for s in g["sources"]} >= {"deploy", "probe-eu1", "wiki"}
+    links = {(link["source"], link["entity"]): link for link in g["links"]}
+    assert len(links) == len(g["links"])
+    assert links[("probe-eu1", "search-01")]["statuses"] == {"disputed": 1}
+    assert links[("deploy", "pay-api-01")]["statuses"] == {"accepted": 1, "superseded": 1}
+    assert links[("chat", "edge-01")]["statuses"].get("needs_scope") == 1
+    assert all(link["claims"] == sum(link["statuses"].values()) for link in g["links"])
+
+
 def test_lineage_and_ledger(client):
     g = client.get(f"/v1/{MEMORY}/lineage", params={"entity": "pay-api-01"}).json()
     kinds = {e["kind"] for e in g["edges"]}

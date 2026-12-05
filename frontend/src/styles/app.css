@@ -411,6 +411,59 @@ section:first-child > .day-head { border-radius: var(--r-lg) var(--r-lg) 0 0; }
 .verb.post { background: var(--accent-soft); color: var(--accent-text); }
 .big-icon { width: 48px; height: 48px; margin: 0 auto; border-radius: 12px; display: grid; place-items: center; background: var(--well); color: var(--text-3); }
 
+/* ----------------------------------------------------------------- graph */
+.crumbs { display: flex; align-items: center; gap: 2px; }
+.crumb { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 0; border-radius: var(--r-md);
+  background: none; color: var(--text-2); font-size: 14px; font-weight: 500; transition: background var(--fast), color var(--fast); }
+.crumb:hover { background: var(--hover); color: var(--text); }
+.crumb.current { color: var(--text); font-weight: 600; }
+.crumb.placeholder { color: var(--text-3); }
+.crumb-sep { color: var(--text-3); padding: 0 2px; }
+
+.graph-wrap { overflow-x: auto; padding-bottom: 8px; }
+.graph { position: relative; }
+.graph-edges { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.graph-head { position: absolute; top: 6px; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--text-3); }
+.graph-head span { font-variant-numeric: tabular-nums; }
+
+.edge { fill: none; stroke-width: 1.5; stroke-linecap: round; transition: opacity var(--fast), stroke-width var(--fast); }
+.edge.support { stroke: var(--mark); }
+.edge.dispute { stroke: var(--mark-dispute); }
+.edge.other { stroke: var(--mark-neutral); opacity: 0.5; }
+.edge.plan { stroke: var(--mark-neutral); stroke-dasharray: 4 4; }
+.edge.attention { stroke: var(--warn); stroke-dasharray: 4 4; }
+.edge.said { stroke: var(--line-strong); opacity: 0.8; }
+.edge.derive { stroke: var(--text-3); }
+.edge.link { stroke: var(--text-3); }
+.graph.calm .edge.support { opacity: 0.4; }
+/* after the calm rule, at equal specificity, so tracing always wins */
+.graph.tracing .edge:not(.on) { opacity: 0.07; }
+.graph.tracing .edge.on { opacity: 1; }
+.edge-label rect { fill: var(--card); stroke: var(--line-strong); stroke-width: 1; }
+.edge-label text { fill: var(--text-2); stroke: none; font: 500 11px/1 var(--font); }
+
+.gnode { position: absolute; display: flex; align-items: center; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px;
+  background: var(--card); box-shadow: var(--shadow-xs); text-align: left; color: var(--text);
+  transition: opacity var(--fast), border-color var(--fast), box-shadow var(--fast); }
+.gnode:hover { border-color: var(--indigo-a8); }
+.gnode:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft-2); }
+.gnode.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.gnode.dim { opacity: 0.32; }
+.gnode-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; }
+.gnode-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.gnode-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; line-height: 18px; }
+.gnode-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 17px; color: var(--text-2); }
+.gnode-value { font-size: 13px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.gnode-value.bad { color: var(--bad); }
+.gnode-value.none { color: var(--text-3); font-weight: 500; }
+.gnode-value.big { font-size: 18px; letter-spacing: -0.01em; }
+.chip.sm { flex: none; height: 20px; padding: 0 6px; font-size: 12px; }
+
+.graph-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; font-size: 12px; color: var(--text-2); }
+.graph-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.graph-legend .edge { opacity: 1; stroke-width: 2; }
+.graph-details { display: flex; align-items: flex-start; gap: 12px; padding: 14px 20px 16px; border-top: 1px solid var(--line); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
 }

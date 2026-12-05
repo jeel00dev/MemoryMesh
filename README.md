@@ -27,7 +27,7 @@ curl -G localhost:8700/v1/fleet/recall -d entity=pay-api-01 \
   -d attribute=runtime.default_python -d context=env:prod
 ```
 
-The UI's Connect page has the same snippets for Claude Desktop, Cursor and VS Code, and `/docs` serves the OpenAPI reference. `uv run pytest` runs 57 tests, including every decision rule, incremental = full recomputation, and the API and MCP tools.
+The UI's Connect page has the same snippets for Claude Desktop, Cursor and VS Code, and `/docs` serves the OpenAPI reference. `uv run pytest` runs 58 tests, including every decision rule, incremental = full recomputation, and the API and MCP tools.
 
 ### Command line
 
@@ -70,6 +70,7 @@ uv run mm eval-extract --details           # measured agreement with the hand-wr
 - Free-text evidence read by a local 4B model on the CPU. Output is constrained to the domain's schema; any fact whose quote isn't in the message is dropped; dates are resolved in code; results are cached. The model reads, and only the engine decides.
 - One service, three interfaces with the same verbs (remember, recall, why, history, which): a REST API with live decisions over server-sent events, an MCP server for any agent, and a web UI. Errors carry a code and a hint; an optional bearer token protects everything but the health check.
 - The web UI shows each fact on one time axis in two lanes: the value over time, and when each piece of evidence arrived. Drag the playhead, or press Replay, to see what was known at any moment; every answer links to the evidence and decisions behind it. There is also an overview with what needs attention, a live activity log, search (⌘K or Ctrl K), and a form for adding facts or free-text messages.
+- A memory graph at two levels. The whole memory shows which sources made claims about which subjects, coloured by what became of them. Each subject opens into its lineage: sources, evidence (oldest first), facts and the conclusions derived from them, with copies, amendments and withdrawals drawn between pieces of evidence. Hovering a node traces everything it feeds and everything it rests on.
 - A flagship scenario, `scenarios/fleet-week.yaml`: a week on call for 10 servers, 22 pieces of evidence that exercise every decision type, and 15 questions with expected answers.
 
 Baselines and measurements at scale come next ([checkpoints](docs/architecture.md#9-checkpoints)). Why the engine keys facts instead of matching them by vector similarity: [vector matching check](docs/research/vector-matching.md).
@@ -77,6 +78,8 @@ Baselines and measurements at scale come next ([checkpoints](docs/architecture.m
 | Overview | A dispute, dark theme |
 |---|---|
 | ![Overview: facts, what needs attention, source trust](docs/images/overview.png) | ![Two probes disagree at equal weight until a deploy receipt settles it](docs/images/fact-dispute-dark.png) |
+| **Memory graph** | **One subject's lineage** |
+| ![Who says what about whom, with one source traced](docs/images/graph.png) | ![A wiki page that copies a deploy receipt, and what follows from it](docs/images/graph-lineage.png) |
 | **Activity** | **Connect** |
 | ![Every decision with its rule and reason](docs/images/activity.png) | ![Run it, connect an agent over MCP, or call the API](docs/images/connect.png) |
 
@@ -88,7 +91,7 @@ Baselines and measurements at scale come next ([checkpoints](docs/architecture.m
 | [`docs/architecture.md`](docs/architecture.md) | Design, semantics, guarantees, scale notes and roadmap |
 | [`docs/research/`](docs/research/problem-and-outcomes.md) | Research checkpoints 0.1 and 0.2 (below), the [efficiency review](docs/research/efficiency-review.md) and the [vector matching check](docs/research/vector-matching.md) |
 | [`backend/memorymesh/`](backend/memorymesh) | The engine (policy, timeline, adjudication, derivation, store, queries) and its interfaces: `service.py` (the verbs), `api.py` (REST and events), `mcp_server.py`, `cli.py` |
-| [`frontend/`](frontend) | The web UI: React and TypeScript, built to `frontend/dist` and served by `mm serve` (`npm run dev` for development on :5173) |
+| [`frontend/`](frontend) | The web UI (overview, facts, memory graph, activity, connection snippets): React and TypeScript, built to `frontend/dist` and served by `mm serve` (`npm run dev` for development on :5173) |
 | [`scenarios/`](scenarios) | Domain packs and replayable scenarios with expected decisions and answers, including the flagship [`fleet-week.yaml`](scenarios/fleet-week.yaml); [`heldout/`](scenarios/heldout) messages never used to tune the prompt |
 | [`scripts/llm-server.sh`](scripts/llm-server.sh) | Starts the local model server, CPU only by default |
 | [`backend/tests/`](backend/tests) | Engine, scenario, property, API and MCP tests |

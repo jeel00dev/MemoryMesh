@@ -105,3 +105,11 @@ export function summary(reason: string): string {
     .replace(/\b[a-z]+\.[a-z_]+\b/g, (name) => attr(name))
     .trim();
 }
+
+const DAYMONTH = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+/** "30 Nov, 08:00": compact but unambiguous across weeks. */
+export function stamp(value: string | number | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "—";
+  const d = new Date(value);
+  return `${DAYMONTH.format(d)}, ${TIME.format(d)}`;
+}

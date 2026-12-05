@@ -54,7 +54,7 @@ READ   (index lookups; no language model on the structured path)
 | `scenario.py`, `cli.py` | Replayable scenarios with expected outcomes; the `mm` command |
 | `service.py` | The verbs every interface shares (remember, recall, why, history, which, catalog, lineage, ledger), errors with hints, and the inbox reader for text-only evidence |
 | `api.py`, `mcp_server.py` | REST API with server-sent events and the bundled UI; MCP server over stdio |
-| `frontend/` | Web UI (React, TypeScript): overview, facts with the two-lane time chart, activity log, connection snippets |
+| `frontend/` | Web UI (React, TypeScript): overview, facts with the two-lane time chart, memory graph (whole memory and per-subject lineage), activity log, connection snippets |
 
 ## 4. Data model
 
@@ -227,7 +227,7 @@ How to read this table:
 | 0.3 | Core engine, bitemporal store, decisions, derived conclusions, scenarios, CLI | Done |
 | 0.4 | Free-text extraction with a local 4B model on the CPU, deterministic guards, date resolution, entity matching, extraction cache, measured evaluation with a held-out set | Done |
 | 0.5 | Incremental write path: checkpoints, evidence links, range-limited beliefs and derived conclusions, differential test against full recomputation. Research: [efficiency review](research/efficiency-review.md), [vector matching check](research/vector-matching.md) | Done |
-| **0.6** | REST API with live events, MCP server, web UI (overview, facts on a two-lane time chart with replay, activity log, connection snippets), flagship fleet-operations scenario | **Done** |
+| **0.6** | REST API with live events, MCP server, web UI (overview, facts on a two-lane time chart with replay, memory graph with per-subject lineage, activity log, connection snippets), flagship fleet-operations scenario | **Done** |
 | 0.7 | Baselines (naive retrieval, newest-wins, full context), accuracy, cost and latency at scale | Next |
 | 1.0 | Hackathon submission | Planned |
 

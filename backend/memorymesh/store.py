@@ -604,6 +604,14 @@ class Store:
             (tenant,),
         ).fetchall()
 
+    def source_subject_links(self, tenant: str) -> list[dict[str, Any]]:
+        """Claims per source, subject and status: the edges of the whole-memory graph."""
+        return self.conn.execute(
+            """SELECT source_id, entity_id, status, count(*) AS claims, max(recorded_at) AS last_recorded
+               FROM claim WHERE tenant = %s GROUP BY source_id, entity_id, status ORDER BY source_id, entity_id, status""",
+            (tenant,),
+        ).fetchall()
+
     def current_beliefs_at(self, tenant: str, valid_at: datetime) -> list[dict[str, Any]]:
         """Current beliefs of every key at one instant (latest knowledge)."""
         return self.conn.execute(

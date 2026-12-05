@@ -4,16 +4,17 @@ Each checkpoint is tagged in git (`checkpoint-X.Y`) so research and code can be 
 
 ## 0.6 · 5 December 2026 · interface
 
-- One service behind three interfaces that share five verbs (remember, recall, why, history, which) plus catalog, lineage and ledger: a REST API under `/v1/{memory}/…` with live decisions over server-sent events, an MCP server with six tools (`mm mcp`), and a web UI (`mm serve`). Errors carry a code, a message and a hint. `MEMORYMESH_TOKEN` turns on bearer authentication for everything but the health check. Evidence sent as text only goes to an inbox that the local model reads in the background; while the model is off, messages wait there.
+- One service behind three interfaces that share five verbs (remember, recall, why, history, which) plus catalog, graph, lineage and ledger: a REST API under `/v1/{memory}/…` with live decisions over server-sent events, an MCP server with six tools (`mm mcp`), and a web UI (`mm serve`). Errors carry a code, a message and a hint. `MEMORYMESH_TOKEN` turns on bearer authentication for everything but the health check. Evidence sent as text only goes to an inbox that the local model reads in the background; while the model is off, messages wait there.
 - Flagship scenario `scenarios/fleet-week.yaml` (`mm demo`): a week on call for 10 servers, 22 pieces of evidence that exercise every decision type, and 15 questions with expected answers.
 - The web UI was redesigned from scratch after review of the first version. The design follows published design systems (Linear, Vercel Geist, Radix Colors) and research on developer tools:
   - Type is Inter, with its display cut at large sizes, and JetBrains Mono for code. Colour comes from Radix 12-step scales: slate neutrals, one indigo accent for actions and selection, and green, amber and red only for status. Light mode puts white cards on a cool grey canvas; dark mode is a dimmed grey, not black. Every text colour measures at least 4.5:1 (WCAG AA) on the surface it sits on, and the chart colours pass colour-vision checks.
-  - Four views. Overview shows counts, what needs attention, a table of subjects and how far each source is trusted. Facts shows one fact at a time. Activity lists every decision by day, with filters. Connect has copyable setup for Claude Code, Claude Desktop, Cursor, VS Code, curl and Python.
+  - Five views. Overview shows counts, what needs attention, a table of subjects and how far each source is trusted. Facts shows one fact at a time. Graph shows the memory graph. Activity lists every decision by day, with filters. Connect has copyable setup for Claude Code, Claude Desktop, Cursor, VS Code, curl and Python.
+  - The memory graph has two levels. The whole memory links sources to subjects (`GET /v1/{memory}/graph`): one edge per source and subject, as thick as its claims, coloured by what became of them. A subject opens into its lineage: sources, evidence oldest first, facts and derived conclusions, with copies, amendments and withdrawals drawn between pieces of evidence. Hovering or focusing a node traces everything it feeds and everything it rests on; clicking it shows the evidence text, claims and statuses.
   - Each fact is drawn on one time axis in two lanes: its value over time, and when each piece of evidence arrived. Dragging the playhead or pressing Replay shows what was known at any moment, with later evidence greyed out. Both handles work as keyboard sliders; the playhead steps from one piece of evidence to the next.
   - Search and commands with ⌘K or Ctrl K, N to remember, live updates, and every reading in the URL so it can be linked. A button copies the exact reading as a curl command.
 - The catalog lists each attribute's authority thresholds: to count as evidence, to set a first value, to change a value.
 - Times in decision reasons read "Wed 2 Dec 2026 09:00".
-- 57 tests, 11 of them new for the API and the MCP server.
+- 58 tests, 12 of them new for the API and the MCP server.
 
 ## 0.5 · 5 December 2026 · incremental writes
 

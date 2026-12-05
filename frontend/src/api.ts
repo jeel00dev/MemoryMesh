@@ -68,11 +68,24 @@ export type Message = {
   received_at: string; updated_at: string; note: string | null; observation: string | null;
 };
 
-export type LineageNode = Record<string, unknown> & { id: string };
+export type LineageFact = {
+  id: string; attribute: string; context: Context; member?: string; status: string;
+  value: unknown; shown: string | null; alternatives: unknown[];
+};
 export type Lineage = {
-  entity: string; sources: LineageNode[]; observations: LineageNode[]; facts: LineageNode[];
-  conclusions: LineageNode[];
-  edges: { from: string; to: string; kind: string; status?: string; rule?: string; claim?: string }[];
+  entity: string;
+  sources: { id: string; source: string; name: string; kind: string; authority: number }[];
+  observations: { id: string; observation: string; source: string; text: string | null; recorded_at: string }[];
+  facts: LineageFact[];
+  conclusions: LineageFact[];
+  edges: { from: string; to: string; kind: "said" | "states" | "derives" | "quotes" | "amends" | "retracts";
+           status?: string; rule?: string; claim?: string; value?: unknown }[];
+};
+
+export type MemoryGraph = {
+  sources: { id: string; name: string; kind: string; authority: number }[];
+  subjects: { entity: string; name: string }[];
+  links: { source: string; entity: string; claims: number; statuses: Record<string, number>; last_recorded: string }[];
 };
 
 export type Which = { attribute: string; value: unknown; context: Context; true_at: string; known_at: string;
@@ -122,6 +135,7 @@ export const api = {
   which: (m: string, attribute: string, value: string, context: Context, trueAt?: string, knownAt?: string) =>
     call<Which>(`/v1/${m}/which?${query({ attribute, value, context: contextParam(context), true_at: trueAt, known_at: knownAt })}`),
   lineage: (m: string, entity: string) => call<Lineage>(`/v1/${m}/lineage?${query({ entity })}`),
+  graph: (m: string) => call<MemoryGraph>(`/v1/${m}/graph`),
   ledger: (m: string, limit = 60) => call<{ decisions: Decision[]; inbox: Message[] }>(`/v1/${m}/ledger?limit=${limit}`),
   remember: (m: string, body: unknown) =>
     call<{ queued: boolean; inbox?: string; decisions?: Decision[]; observation?: string; status?: string; note?: string }>(

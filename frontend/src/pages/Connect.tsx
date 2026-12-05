@@ -69,7 +69,8 @@ mesh = httpx.Client(base_url="${origin}/v1/${memory}")
 mesh.post("/remember", json={"source": "${source}", "facts": [
     {"entity": "${entity}", "attribute": "${attribute}", "value": "3.13", "context": ${contextJson}}]})
 
-answer = mesh.get("/recall", params={"entity": "${entity}", "attribute": "${attribute}", "context": "${contextQuery}"}).json()
+(answer,) = mesh.get("/recall", params={"entity": "${entity}", "attribute": "${attribute}",
+                                       "context": "${contextQuery}"}).json()["answers"]
 print(answer["value"], answer["status"], answer["since"])`;
 
   return (
