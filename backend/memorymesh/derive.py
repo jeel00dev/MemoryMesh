@@ -21,7 +21,8 @@ from .model import Alternative, Interval, Key, canonical_json
 from .policy import Derivation
 
 
-def _lookup(derivation: Derivation, value: Any) -> Any:
+def conclusion(derivation: Derivation, value: Any) -> Any:
+    """What `derivation` concludes from a premise value, or None."""
     key = value if isinstance(value, str) else canonical_json(value)
     return derivation.map.get(key)
 
@@ -59,7 +60,7 @@ def _segments(derivation: Derivation, premise_key: Key, intervals: list[Interval
             "premise_end": iv.end.isoformat() if iv.end else None,
         }
         if iv.status == "accepted":
-            derived = _lookup(derivation, iv.value)
+            derived = conclusion(derivation, iv.value)
             if derived is None:
                 continue
             out.append(
@@ -69,7 +70,7 @@ def _segments(derivation: Derivation, premise_key: Key, intervals: list[Interval
             continue
         options: dict[str, tuple[Any, list[str]]] = {}
         for alt in iv.alternatives:
-            derived = _lookup(derivation, alt.value)
+            derived = conclusion(derivation, alt.value)
             slot = options.setdefault(canonical_json(derived), (derived, []))
             slot[1].extend(alt.support)
         if all(v is None for v, _ in options.values()):

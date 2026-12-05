@@ -4,12 +4,16 @@ One observation is processed in one transaction:
 
 1. append it to the observation log (idempotent: retries and exact duplicates are no-ops);
 2. turn each claim into a typed key, checking it against the domain pack;
-3. recompute the timeline of every affected key from its full claim set;
+3. recompute the timeline of every affected key, resuming from the last stored
+   checkpoint that the new evidence cannot reach, so a write costs what it changes
+   rather than the length of the key's history;
 4. classify what each claim changed, with the rule that fired and a reason;
-5. write claim statuses, bitemporal beliefs, derived conclusions and decisions.
+5. write claim statuses, evidence links, bitemporal beliefs, checkpoints, derived
+   conclusions and decisions.
 
-Writers are serialised per key (advisory locks), so different entities can be
-written in parallel while two writes to the same key can never race.
+Writes take a lock on the tenant (its recorded time only moves forward) and on
+each affected key. `Engine(..., incremental=False)` recomputes every key from all
+of its claims: the reference that tests/test_incremental.py compares against.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from __future__ import annotations
 import difflib
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .adjudicate import classify, fmt_time, show_interval, status_changes
@@ -27,7 +31,9 @@ from .inputs import ClaimIn, ObservationIn
 from .model import Action, Claim, ClaimStatus, Decision, Interval, Key, StatusChange, Timeline
 from .policy import AttributeSpec, DomainPack, PolicyError
 from .store import Store
-from .timeline import compute
+from .timeline import Seed, compute
+
+_ROLE = {ClaimStatus.ACCEPTED: "support", ClaimStatus.DISPUTED: "support", ClaimStatus.CORROBORATING: "corroboration"}
 
 
 class ClockError(ValueError):
@@ -65,7 +71,8 @@ def _check_type(spec: AttributeSpec, value: Any, attribute: str) -> None:
 def _describe(intervals: list[Interval]) -> str:
     if not intervals:
         return "no justified conclusion"
-    return "; ".join(f"{show_interval(iv)} {fmt_time(iv.start)} → {fmt_time(iv.end)}" for iv in intervals)
+    return "; ".join(f"{show_interval(iv)} {fmt_time(iv.start)} → {fmt_time(iv.end)}"
+                     for iv in sorted(intervals, key=lambda iv: iv.start))
 
 
 def _scope_label(scope: dict[str, str]) -> str:
@@ -73,9 +80,10 @@ def _scope_label(scope: dict[str, str]) -> str:
 
 
 class Engine:
-    def __init__(self, store: Store, packs: dict[str, DomainPack]):
+    def __init__(self, store: Store, packs: dict[str, DomainPack], incremental: bool = True):
         self.store = store
         self.packs = packs
+        self.incremental = incremental
         self._tenant_packs: dict[str, DomainPack] = {}
         self._sources: dict[tuple[str, str], dict[str, Any]] = {}
 
@@ -159,9 +167,15 @@ class Engine:
             keyed = [claim for claim, _, missing in new if not missing]
             keys = sorted({c.key for c in keyed} | {c.key for c in amended} | {c.key for c in retracted})
             tx.lock_keys(tenant, keys)
-            claims_by_key = {k: tx.claims_for_key(tenant, k) for k in keys}
+            # Each key is recomputed from the last checkpoint this observation cannot reach.
+            reach: dict[Key, datetime | None] = {}
+            for c in [*keyed, *amended, *retracted]:
+                t = self._reach(tx, tenant, c)
+                reach[c.key] = None if (t is None or reach.get(c.key, t) is None) else min(reach.get(c.key, t), t)
+            seeds = {k: self._seed(tx, tenant, pack, k, reach[k]) for k in keys}
+            claims_by_key = {k: self._load(tx, tenant, pack, k, seeds[k]) for k in keys}
             stored_status = {c.id: c.status for cs in claims_by_key.values() for c in cs}
-            before = {k: compute(k, cs, pack.attribute(k.attribute)) for k, cs in claims_by_key.items()}
+            before = {k: compute(k, cs, pack.attribute(k.attribute), seeds[k]) for k, cs in claims_by_key.items()}
 
             # Apply the amendment or retraction, in the database and in the loaded claim sets.
             for targets, column in ((amended, "superseded_by"), (retracted, "retracted_by")):
@@ -191,10 +205,10 @@ class Engine:
                 tx.insert_claim(tenant, claim, scope)
                 key_claims = claims_by_key[claim.key]
                 key_claims.append(claim)
-                after = compute(claim.key, key_claims, spec)
+                after = compute(claim.key, key_claims, spec, seeds[claim.key])
                 previous = latest[claim.key]
                 # Other contexts (or members) only matter when this key had no history yet.
-                needs_context = spec.cardinality == "many" or not previous.intervals
+                needs_context = spec.cardinality == "many" or previous.empty
                 decisions.append(classify(
                     claim, previous, after, spec, {c.id: c for c in key_claims},
                     neighbours=self._neighbours(tx, tenant, claim, spec) if needs_context else None,
@@ -213,7 +227,7 @@ class Engine:
             for k in keys:
                 if k in touched:
                     continue
-                latest[k] = compute(k, claims_by_key[k], pack.attribute(k.attribute))
+                latest[k] = compute(k, claims_by_key[k], pack.attribute(k.attribute), seeds[k])
                 follow_on += status_changes(None, before[k], latest[k], {c.id: c for c in claims_by_key[k]})
             if obs.retracts and not obs.claims:
                 decisions.append(Decision(
@@ -225,13 +239,16 @@ class Engine:
             elif follow_on and decisions:
                 decisions[0].affected.extend(follow_on)
 
+            by_id = {c.id: c for cs in claims_by_key.values() for c in cs}
             for k in keys:
                 final = latest[k]
                 changed = {cid: s for cid, s in final.statuses.items() if stored_status.get(cid) != s[0]}
                 tx.update_statuses(tenant, changed)
-                closed, opened = tx.materialize(tenant, k, final.intervals, recorded_at)
+                self._link(tx, tenant, k, final, by_id, recorded_at)
+                tx.replace_checkpoints(tenant, k, final.resumed_after, final.checkpoints, pack.policy_version)
+                closed, opened = tx.materialize(tenant, k, final.intervals, recorded_at, since=final.since)
                 if closed or opened:
-                    effects = self._rederive(tx, tenant, pack, k, recorded_at, {k: final.intervals})
+                    effects = self._rederive(tx, tenant, pack, k, recorded_at, final.since)
                     owner = next((d for d in decisions if d.key == k), decisions[0] if decisions else None)
                     if owner is not None:
                         owner.effects.extend(effects)
@@ -324,31 +341,79 @@ class Engine:
         return out
 
     def _rederive(self, tx: Store, tenant: str, pack: DomainPack, premise: Key, recorded_at: datetime,
-                  known: dict[Key, list[Interval]]) -> list[str]:
-        """Recompute conclusions that read `premise`, following derivation chains.
+                  since: datetime | None) -> list[str]:
+        """Recompute conclusions that read `premise`, whose beliefs changed from `since` on.
 
-        `known` holds timelines already computed in this transaction, saving a reread.
+        Only conclusions that this change can reach are recomputed. A conclusion with a
+        single rule is recomputed from the start of the derived belief that covers (or
+        ends at) `since`, because that belief may now extend or merge; otherwise, and in
+        full mode, the whole derived timeline is recomputed. Chains are followed.
         """
         effects: list[str] = []
-        queue = [premise]
+        queue: list[tuple[Key, datetime | None]] = [(premise, since)]
         while queue:
-            changed = queue.pop(0)
+            changed, changed_since = queue.pop(0)
             if changed.member:
                 continue  # map rules read single-valued premises only
             for target_attr in dict.fromkeys(d.target for d in pack.derivations_from(changed.attribute)):
                 target = Key(changed.entity, target_attr, changed.scope_key)
-                inputs = []
-                for rule in pack.derivations_to(target_attr):
-                    premise_key = Key(changed.entity, rule.premise, changed.scope_key)
-                    intervals = known.get(premise_key)
-                    if intervals is None:
-                        intervals = tx.current_intervals(tenant, premise_key)
-                    inputs.append((rule, premise_key, intervals))
-                old = tx.current_intervals(tenant, target)
-                new = derive(inputs)
-                closed, opened = tx.materialize(tenant, target, new, recorded_at, derived=True)
+                rules = pack.derivations_to(target_attr)
+                start = None
+                if self.incremental and changed_since is not None and len(rules) == 1:
+                    start = tx.derived_start_before(tenant, target, changed_since) or changed_since
+                inputs = [(rule, pk, tx.current_intervals(tenant, pk, since=start))
+                          for rule in rules for pk in [Key(changed.entity, rule.premise, changed.scope_key)]]
+                closed, opened = tx.materialize(tenant, target, derive(inputs), recorded_at, derived=True,
+                                                since=start)
                 if closed or opened:
-                    effects.append(f"{target.label()}: {_describe(old)}  ⟶  {_describe(new)}")
-                    known[target] = new
-                    queue.append(target)
+                    effects.append(f"{target.label()}: {_describe(closed)}  ⟶  {_describe(opened)}")
+                    queue.append((target, start))
         return effects
+
+    # ------------------------------------------------------- incremental state
+    def _reach(self, tx: Store, tenant: str, claim: Claim) -> datetime | None:
+        """Earliest effective time this claim can affect: its anchor, or that of what it quotes."""
+        t = claim.anchor
+        if claim.quotes_observation and t is not None:
+            quoted = [c.anchor for c in tx.claims_of_observations(tenant, claim.key, {claim.quotes_observation})]
+            if any(a is None for a in quoted):
+                return None
+            t = min([t, *quoted])  # type: ignore[type-var]
+        return t
+
+    def _seed(self, tx: Store, tenant: str, pack: DomainPack, key: Key, reach: datetime | None) -> Seed | None:
+        """The checkpoint of the last group that evidence anchored at `reach` cannot join or change."""
+        if not self.incremental or reach is None:
+            return None
+        window = timedelta(seconds=pack.attribute(key.attribute).conflict_window_seconds)
+        return tx.checkpoint_before(tenant, key, reach - window, pack.policy_version)
+
+    def _load(self, tx: Store, tenant: str, pack: DomainPack, key: Key, seed: Seed | None) -> list[Claim]:
+        """Claims a sweep resuming from `seed` needs, plus the origins that copies among them quote."""
+        after = seed.after(pack.attribute(key.attribute).conflict_window_seconds) if seed else None
+        claims = tx.claims_for_key(tenant, key, after)
+        have = {c.id for c in claims}
+        fetched = {c.observation_id for c in claims}
+        wanted = {c.quotes_observation for c in claims if c.quotes_observation} - fetched
+        while wanted:
+            more = [c for c in tx.claims_of_observations(tenant, key, wanted) if c.id not in have]
+            claims += more
+            have |= {c.id for c in more}
+            fetched |= wanted
+            wanted = {c.quotes_observation for c in more if c.quotes_observation} - fetched
+        return claims
+
+    @staticmethod
+    def _link(tx: Store, tenant: str, key: Key, final: Timeline, claims: dict[str, Claim],
+              recorded_at: datetime) -> None:
+        """Record which reprocessed claims support or corroborate the key, and where in valid time."""
+        wanted: dict[str, tuple[str, Any, datetime]] = {}
+        for cid, (status, _) in final.statuses.items():
+            role = _ROLE.get(status)
+            claim = claims.get(cid)
+            if role and claim is not None and claim.anchor is not None:
+                wanted[cid] = (role, claim.value, final.positions.get(cid, claim.anchor))
+        current = tx.open_links(tenant, list(final.statuses))
+        ended = [cid for cid in final.statuses if cid in current and current[cid] != wanted.get(cid)]
+        started = [(cid, *wanted[cid]) for cid in final.statuses if cid in wanted and current.get(cid) != wanted[cid]]
+        tx.set_links(tenant, key, ended, started, recorded_at)

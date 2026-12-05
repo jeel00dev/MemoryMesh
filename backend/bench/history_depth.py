@@ -5,7 +5,7 @@ Two workloads on a single key (server, runtime.default_python, env=prod):
            (the normal case for monitoring: a probe every 5 minutes)
   change : N deploy receipts, each changing the value (one per day)
 
-Prints per-write latency by bucket, belief rows, stored bytes and array sizes. Measured
+Prints per-write latency by bucket and the rows and bytes stored. Measured
 results and their analysis: docs/research/efficiency-review.md.
 
     uv run python bench/history_depth.py --n 2000
@@ -78,32 +78,27 @@ def main() -> None:
         for b in range(0, args.n, args.bucket):
             chunk = ms[b:b + args.bucket]
             print(f"  writes {b + 1:>5}-{b + len(chunk):>5}: median {statistics.median(chunk):7.2f} ms")
-        stats = store.conn.execute(
-            """SELECT count(*) AS rows,
-                      count(*) FILTER (WHERE upper_inf(known)) AS current_rows,
-                      sum(pg_column_size(b.*)) AS bytes,
-                      max(cardinality(support) + cardinality(corroboration)) AS max_ids_in_row,
-                      sum(cardinality(support) + cardinality(corroboration)) AS total_ids_stored
-               FROM belief b WHERE tenant = %s""", (tenant,)).fetchone()
-        claim_bytes = store.conn.execute(
-            "SELECT sum(pg_column_size(c.*)) AS b FROM claim c WHERE tenant = %s", (tenant,)).fetchone()["b"]
-        obs_bytes = store.conn.execute(
-            "SELECT sum(pg_column_size(o.*)) AS b FROM observation o WHERE tenant = %s", (tenant,)).fetchone()["b"]
-        print(f"  belief rows {stats['rows']} ({stats['current_rows']} current), "
-              f"{stats['bytes'] / 1e6:.2f} MB; largest row lists {stats['max_ids_in_row']} evidence ids; "
-              f"{stats['total_ids_stored']} ids stored in total")
-        print(f"  evidence itself: claims {claim_bytes / 1e6:.2f} MB, observations {obs_bytes / 1e6:.2f} MB")
+        def size(table: str, tenant: str = tenant) -> tuple[int, float]:
+            row = store.conn.execute(f"SELECT count(*) AS n, coalesce(sum(pg_column_size(x.*)), 0) AS b "
+                                     f"FROM {table} x WHERE tenant = %s", (tenant,)).fetchone()
+            return row["n"], row["b"] / 1e6
 
-        claims = store.claims_for_key(tenant, key)
+        (beliefs, belief_mb), (links, link_mb) = size("belief"), size("evidence")
+        (checkpoints, checkpoint_mb), (_, claim_mb) = size("checkpoint"), size("claim")
+        _, obs_mb = size("observation")
+        current = store.conn.execute("SELECT count(*) AS n FROM belief WHERE tenant = %s AND upper_inf(known)",
+                                     (tenant,)).fetchone()["n"]
+        print(f"  belief rows {beliefs} ({current} current), {belief_mb:.2f} MB")
+        print(f"  evidence links {links}, {link_mb:.2f} MB; checkpoints {checkpoints}, {checkpoint_mb:.2f} MB")
+        print(f"  the evidence itself: claims {claim_mb:.2f} MB, observations {obs_mb:.2f} MB")
+
+        all_claims = store.claims_for_key(tenant, key)
         spec = packs["fleet-ops"].attribute("runtime.default_python")
         t = time.perf_counter()
         for _ in range(5):
-            compute(key, claims, spec)
-        print(f"  recomputing the timeline from {len(claims)} claims: {(time.perf_counter() - t) / 5 * 1000:.1f} ms")
-        t = time.perf_counter()
-        for _ in range(5):
-            store.claims_for_key(tenant, key)
-        print(f"  loading those claims from PostgreSQL: {(time.perf_counter() - t) / 5 * 1000:.1f} ms")
+            compute(key, all_claims, spec)
+        print(f"  a full recomputation from all {len(all_claims)} claims (what 0.4 did on every write): "
+              f"{(time.perf_counter() - t) / 5 * 1000:.1f} ms")
         last = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=1)
         t = time.perf_counter()
         for _ in range(200):

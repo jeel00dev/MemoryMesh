@@ -16,8 +16,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from psycopg.types.range import Range
+
 from .adjudicate import fmt_time
-from .model import Key, parse_scope_key, scope_key, utc
+from .derive import conclusion
+from .model import Key, parse_scope_key, same_value, scope_key, utc
 from .policy import DomainPack
 from .store import Store
 
@@ -176,8 +179,9 @@ class Memory:
         answer.start, answer.end = row["valid"].lower, row["valid"].upper
         answer.start_exact, answer.earliest_start = row["start_exact"], row["earliest_start"]
         answer.justification = row["justification"]
-        answer.support = self._evidence(tenant, list(row["support"]))
-        answer.corroboration = self._evidence(tenant, list(row["corroboration"]))
+        support, corroboration = self._links(tenant, pack, key, row, known_by)
+        answer.support = self._evidence(tenant, [cid for cid, _ in support])
+        answer.corroboration = self._evidence(tenant, corroboration)
         if row["status"] == "accepted":
             answer.value = row["value"]
             answer.independent_sources = len({e.source for e in answer.support})
@@ -191,11 +195,36 @@ class Memory:
             else:
                 answer.strength = "provisional"
         else:
-            answer.alternatives = [AlternativeView(value=a["value"], support=self._evidence(tenant, a["support"]))
-                                   for a in row["alternatives"]]
+            answer.alternatives = [
+                AlternativeView(value=v, support=self._evidence(tenant, [c for c, x in support if same_value(x, v)]))
+                for v in row["alternatives"]
+            ]
             answer.strength = "disputed"
         answer.explanation = self._explain(answer, spec.change_min)
         return answer
+
+    def _links(self, tenant: str, pack: DomainPack, key: Key, row: dict[str, Any],
+               known_by: datetime) -> tuple[list[tuple[str, Any]], list[str]]:
+        """Evidence behind a belief as known at `known_by`: ([(claim, value it supports)], [corroborating claims]).
+
+        A derived belief cites the evidence of the premise beliefs it was derived from.
+        """
+        if not row["derived"]:
+            links = self.store.evidence_in(tenant, key, row["valid"], known_by)
+            return ([(r["claim_id"], r["value"]) for r in links if r["role"] == "support"],
+                    [r["claim_id"] for r in links if r["role"] == "corroboration"])
+        rules = {rule.id: rule for rule in pack.derivations_to(key.attribute)}
+        support: list[tuple[str, Any]] = []
+        for basis in row["justification"]:
+            p = basis["premise"]
+            premise = Key.make(p["entity"], p["attribute"], p["scope"], p.get("member", ""))
+            valid = Range(datetime.fromisoformat(basis["premise_start"]),
+                          datetime.fromisoformat(basis["premise_end"]) if basis["premise_end"] else None, "[)")
+            rule = rules.get(basis["rule"])
+            for r in self.store.evidence_in(tenant, premise, valid, known_by):
+                if r["role"] == "support" and r["claim_id"] not in {c for c, _ in support}:
+                    support.append((r["claim_id"], conclusion(rule, r["value"]) if rule else None))
+        return support, []
 
     def _plans(self, tenant: str, key: Key, valid_at: datetime, known_by: datetime) -> list[Plan]:
         """Plans known by `known_by`, and whether accepted evidence has since confirmed them."""
@@ -277,20 +306,26 @@ class Memory:
     def timeline(self, tenant: str, entity: str, attribute: str, scope: dict[str, str] | None = None,
                  known_by: datetime | None = None, member: str = "") -> list[IntervalView]:
         key = Key.make(self.store.resolve_entity(tenant, entity), attribute, scope or {}, member)
-        rows = self.store.timeline_rows(tenant, key, utc(known_by) if known_by else _now())
-        return [self._view(r) for r in rows]
+        known_by = utc(known_by) if known_by else _now()
+        pack = self.pack_for(tenant)
+        return [self._view(tenant, pack, key, r, known_by) for r in self.store.timeline_rows(tenant, key, known_by)]
 
     def evolution(self, tenant: str, entity: str, attribute: str, scope: dict[str, str] | None,
                   valid_at: datetime, member: str = "") -> list[IntervalView]:
         """How the belief about one instant changed as evidence arrived."""
         key = Key.make(self.store.resolve_entity(tenant, entity), attribute, scope or {}, member)
-        return [self._view(r) for r in self.store.evolution_rows(tenant, key, utc(valid_at))]
+        pack = self.pack_for(tenant)
+        return [self._view(tenant, pack, key, r, r["known"].lower)
+                for r in self.store.evolution_rows(tenant, key, utc(valid_at))]
 
-    @staticmethod
-    def _view(r: dict[str, Any]) -> IntervalView:
+    def _view(self, tenant: str, pack: DomainPack, key: Key, r: dict[str, Any], known_at: datetime) -> IntervalView:
+        """One stored belief with the evidence it had at `known_at`."""
+        support, corroboration = self._links(tenant, pack, key, r, known_at)
         return IntervalView(
             start=r["valid"].lower, end=r["valid"].upper, status=r["status"], value=r["value"],
-            alternatives=r["alternatives"], support=list(r["support"]), corroboration=list(r["corroboration"]),
+            alternatives=[{"value": v, "support": [c for c, x in support if same_value(x, v)]}
+                          for v in r["alternatives"]],
+            support=[c for c, _ in support], corroboration=corroboration,
             start_exact=r["start_exact"], earliest_start=r["earliest_start"], derived=r["derived"],
             known_from=r["known"].lower, known_to=r["known"].upper,
         )

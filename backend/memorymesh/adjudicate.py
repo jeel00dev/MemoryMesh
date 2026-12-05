@@ -194,7 +194,7 @@ def classify(
         return decide(Action.RECORD, "D-RECORD", f"Records {member} as absent from {fmt_time(anchor)}.")
 
     if current is None:
-        if not before.intervals:
+        if before.empty:
             different = [(label, v) for label, v in (neighbours or []) if not same_value(v, claim.value)]
             if different:
                 where = "; ".join(f"{label} is {v}" for label, v in different)

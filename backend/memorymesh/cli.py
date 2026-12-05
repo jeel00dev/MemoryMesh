@@ -193,9 +193,15 @@ def cmd_log(args) -> int:
 
 
 def cmd_db(args) -> int:
+    from .store import SchemaError
+
     store = Store(connect())
-    store.init_schema()
-    console.print("schema ready")
+    try:
+        store.init_schema(reset=args.reset)
+    except SchemaError as exc:
+        console.print(Text(str(exc), style="red"))
+        return 1
+    console.print("schema reset and ready (extraction cache kept)" if args.reset else "schema ready")
     return 0
 
 
@@ -295,7 +301,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mm", description="MemoryMesh command line")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("init", help="create the database schema").set_defaults(func=cmd_db)
+    p = sub.add_parser("init", help="create the database schema")
+    p.add_argument("--reset", action="store_true",
+                   help="drop stored memories and recreate the schema (keeps the extraction cache)")
+    p.set_defaults(func=cmd_db)
 
     p = sub.add_parser("replay", help="replay a scenario and check its expectations")
     p.add_argument("file")

@@ -1,4 +1,4 @@
--- MemoryMesh canonical store (PostgreSQL 15+).
+-- MemoryMesh canonical store (PostgreSQL 15+), schema version 2 (checkpoint 0.5).
 --
 -- observation : immutable evidence log (what arrived, from whom, when)
 -- claim       : typed assertions extracted from observations, with their current status
@@ -6,8 +6,18 @@
 -- belief      : bitemporal projection of accepted state. `valid` is when a value held
 --               in the world; `known` is when MemoryMesh held that belief. Rows are
 --               never edited except to close `known` when a belief is revised.
+-- evidence    : which claims support or corroborate a key at which point in valid time,
+--               as known over time. Kept apart from belief so that one more agreeing
+--               reading adds one row instead of a new version of the belief.
+-- checkpoint  : sweep state after each group of claims of a key (a rebuildable cache),
+--               so a write recomputes only from the last group the new evidence cannot affect.
 
 CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+CREATE TABLE IF NOT EXISTS meta (
+    key   text PRIMARY KEY,
+    value text NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS tenant (
     id               text PRIMARY KEY,
@@ -92,8 +102,12 @@ CREATE TABLE IF NOT EXISTS claim (
     PRIMARY KEY (tenant, id),
     FOREIGN KEY (tenant, observation_id) REFERENCES observation (tenant, id)
 );
-CREATE INDEX IF NOT EXISTS claim_key ON claim (tenant, entity_id, attribute, scope_key, member);
+-- Claims of one key in effective-time order: a write loads only those after its checkpoint.
+CREATE INDEX IF NOT EXISTS claim_key_time ON claim (tenant, entity_id, attribute, scope_key, member, valid_from);
 CREATE INDEX IF NOT EXISTS claim_observation ON claim (tenant, observation_id);
+-- Copies of a key, whatever their own anchor: their origin may be reprocessed.
+CREATE INDEX IF NOT EXISTS claim_copies ON claim (tenant, entity_id, attribute, scope_key, member)
+    WHERE quotes_observation IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS decision (
     tenant         text NOT NULL,
@@ -125,9 +139,7 @@ CREATE TABLE IF NOT EXISTS belief (
     member         text NOT NULL DEFAULT '',
     status         text NOT NULL CHECK (status IN ('accepted', 'disputed')),
     value          jsonb,
-    alternatives   jsonb NOT NULL DEFAULT '[]',
-    support        text[] NOT NULL DEFAULT '{}',
-    corroboration  text[] NOT NULL DEFAULT '{}',
+    alternatives   jsonb NOT NULL DEFAULT '[]',  -- the values in dispute; their evidence is in `evidence`
     start_exact    boolean NOT NULL,
     earliest_start timestamptz,
     derived        boolean NOT NULL DEFAULT false,
@@ -144,6 +156,34 @@ CREATE TABLE IF NOT EXISTS belief (
 );
 -- Current-state queries across many entities ("which servers run 3.10 in prod now?").
 CREATE INDEX IF NOT EXISTS belief_current ON belief (tenant, attribute, scope_key) WHERE upper_inf(known);
+
+CREATE TABLE IF NOT EXISTS evidence (
+    tenant    text NOT NULL,
+    entity_id text NOT NULL,
+    attribute text NOT NULL,
+    scope_key text NOT NULL,
+    member    text NOT NULL DEFAULT '',
+    claim_id  text NOT NULL,
+    role      text NOT NULL CHECK (role IN ('support', 'corroboration')),
+    value     jsonb,
+    at        timestamptz NOT NULL,  -- the point in valid time it counts for (a copy counts at its origin)
+    known     tstzrange NOT NULL
+);
+CREATE INDEX IF NOT EXISTS evidence_key ON evidence (tenant, entity_id, attribute, scope_key, member, at);
+-- At most one current role per claim.
+CREATE UNIQUE INDEX IF NOT EXISTS evidence_open ON evidence (tenant, claim_id) WHERE upper_inf(known);
+
+CREATE TABLE IF NOT EXISTS checkpoint (
+    tenant    text NOT NULL,
+    entity_id text NOT NULL,
+    attribute text NOT NULL,
+    scope_key text NOT NULL,
+    member    text NOT NULL DEFAULT '',
+    group_at  timestamptz NOT NULL,  -- anchor of the first claim of the group
+    state     jsonb NOT NULL,        -- sweep state after the group
+    policy    text NOT NULL DEFAULT '',  -- pack@version it was computed under; others are never resumed from
+    PRIMARY KEY (tenant, entity_id, attribute, scope_key, member, group_at)
+);
 
 -- Model outputs keyed by (extractor, prompt version, policy, source kind, text): replays are free and identical.
 CREATE TABLE IF NOT EXISTS extraction_cache (

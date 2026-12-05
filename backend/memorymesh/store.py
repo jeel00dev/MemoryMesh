@@ -15,10 +15,17 @@ from psycopg.types.json import Jsonb
 from psycopg.types.range import Range
 
 from .model import Alternative, Claim, ClaimStatus, Decision, Interval, Key, Modality, parse_scope_key
+from .timeline import Seed
 
 DEFAULT_DSN = "postgresql://memorymesh:memorymesh@127.0.0.1:5433/memorymesh"
+SCHEMA_VERSION = "2"
 
-_TABLES_BY_DEPENDENCY = ("belief", "decision", "claim", "observation", "entity_alias", "entity", "source", "tenant")
+_TABLES_BY_DEPENDENCY = ("checkpoint", "evidence", "belief", "decision", "claim", "observation", "entity_alias",
+                         "entity", "source", "tenant")
+
+
+class SchemaError(RuntimeError):
+    pass
 
 
 def connect(dsn: str | None = None) -> psycopg.Connection:
@@ -54,14 +61,13 @@ def _claim(row: dict[str, Any]) -> Claim:
 
 
 def interval_from_row(row: dict[str, Any]) -> Interval:
+    """A stored belief as an interval. Its evidence lives in the evidence table, not here."""
     return Interval(
         start=row["valid"].lower,
         end=row["valid"].upper,
         status=row["status"],
         value=row["value"],
-        alternatives=[Alternative(a["value"], a["support"]) for a in row["alternatives"]],
-        support=list(row["support"]),
-        corroboration=list(row["corroboration"]),
+        alternatives=[Alternative(v) for v in row["alternatives"]],
         start_exact=row["start_exact"],
         earliest_start=row["earliest_start"],
         justification=row["justification"],
@@ -78,9 +84,30 @@ class Store:
         with self.conn.transaction():
             yield self
 
-    def init_schema(self) -> None:
-        sql = resources.files("memorymesh").joinpath("schema.sql").read_text()
-        self.conn.execute(sql)
+    def init_schema(self, reset: bool = False) -> None:
+        """Create the schema. `reset` drops every engine table first (the extraction cache is kept)."""
+        with self.transaction():
+            if reset:
+                for table in (*_TABLES_BY_DEPENDENCY, "meta"):
+                    self.conn.execute(f"DROP TABLE IF EXISTS {table} CASCADE")
+            row = self.conn.execute(
+                "SELECT to_regclass('belief') IS NOT NULL AS belief, to_regclass('meta') IS NOT NULL AS meta"
+            ).fetchone()
+            if row["belief"]:
+                version = None
+                if row["meta"]:
+                    found = self.conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+                    version = found["value"] if found else None
+                if version != SCHEMA_VERSION:
+                    raise SchemaError(
+                        f"the database holds schema version {version or 1}; this code needs {SCHEMA_VERSION}. "
+                        f"Run `mm init --reset` (drops stored memories, keeps the extraction cache; scenarios can "
+                        f"be replayed)."
+                    )
+            self.conn.execute(resources.files("memorymesh").joinpath("schema.sql").read_text())
+            self.conn.execute(
+                """INSERT INTO meta (key, value) VALUES ('schema_version', %s)
+                   ON CONFLICT (key) DO UPDATE SET value = excluded.value""", (SCHEMA_VERSION,))
 
     def drop_tenant(self, tenant: str) -> None:
         with self.transaction():
@@ -245,11 +272,36 @@ class Store:
              c.status_reason or ""),
         )
 
-    def claims_for_key(self, tenant: str, key: Key) -> list[Claim]:
+    def claims_for_key(self, tenant: str, key: Key, after: datetime | None = None) -> list[Claim]:
+        """Claims of `key`; with `after`, those a sweep resuming after that instant must reprocess.
+
+        That is every claim anchored later, plus earlier copies whose origin is anchored later.
+        The caller adds the origins that copies quote (`claims_of_observations`).
+        """
+        params = {"t": tenant, "e": key.entity, "a": key.attribute, "s": key.scope_key, "m": key.member,
+                  "after": after}
+        same_key = "c.tenant = %(t)s AND c.entity_id = %(e)s AND c.attribute = %(a)s AND c.scope_key = %(s)s " \
+                   "AND c.member = %(m)s AND c.status <> 'needs_scope'"
+        if after is None:
+            sql = f"SELECT c.* FROM claim c WHERE {same_key} ORDER BY c.id"
+        else:
+            sql = f"""SELECT c.* FROM claim c WHERE {same_key} AND c.valid_from > %(after)s
+                      UNION ALL
+                      SELECT c.* FROM claim c WHERE {same_key} AND c.valid_from <= %(after)s
+                      AND c.quotes_observation IS NOT NULL AND EXISTS (
+                          SELECT 1 FROM claim o WHERE o.tenant = c.tenant AND o.observation_id = c.quotes_observation
+                          AND o.entity_id = c.entity_id AND o.attribute = c.attribute AND o.scope_key = c.scope_key
+                          AND o.member = c.member AND o.valid_from > %(after)s)"""
+        return [_claim(r) for r in self.conn.execute(sql, params).fetchall()]
+
+    def claims_of_observations(self, tenant: str, key: Key, observation_ids: set[str]) -> list[Claim]:
+        """Claims of `key` made by the given observations (the origins that copies quote)."""
+        if not observation_ids:
+            return []
         rows = self.conn.execute(
             """SELECT * FROM claim WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s
-               AND member = %s AND status <> 'needs_scope' ORDER BY id""",
-            (tenant, key.entity, key.attribute, key.scope_key, key.member),
+               AND member = %s AND observation_id = ANY(%s) AND status <> 'needs_scope'""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member, sorted(observation_ids)),
         ).fetchall()
         return [_claim(r) for r in rows]
 
@@ -320,26 +372,42 @@ class Store:
         return self.conn.execute(sql + " ORDER BY seq", params).fetchall()
 
     # --------------------------------------------------------------- beliefs
-    def current_intervals(self, tenant: str, key: Key) -> list[Interval]:
+    def current_intervals(self, tenant: str, key: Key, since: datetime | None = None) -> list[Interval]:
+        """Current beliefs of `key`; with `since`, only those overlapping [since, ∞)."""
         rows = self.conn.execute(
             """SELECT * FROM belief WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s
-               AND member = %s AND upper_inf(known) ORDER BY lower(valid)""",
-            (tenant, key.entity, key.attribute, key.scope_key, key.member),
+               AND member = %s AND known @> 'infinity'::timestamptz AND valid && tstzrange(%s, NULL)
+               ORDER BY lower(valid)""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member, since),
         ).fetchall()
         return [interval_from_row(r) for r in rows]
 
+    def derived_start_before(self, tenant: str, key: Key, t: datetime) -> datetime | None:
+        """Start of the current belief that covers or ends exactly at `t` (it may merge with what follows)."""
+        row = self.conn.execute(
+            """SELECT lower(valid) AS start FROM belief WHERE tenant = %(t)s AND entity_id = %(e)s
+               AND attribute = %(a)s AND scope_key = %(s)s AND member = %(m)s
+               AND known @> 'infinity'::timestamptz AND lower(valid) < %(at)s
+               AND (valid && tstzrange(%(at)s, %(at)s, '[]') OR valid -|- tstzrange(%(at)s, NULL, '[)'))
+               ORDER BY lower(valid) DESC LIMIT 1""",
+            {"t": tenant, "e": key.entity, "a": key.attribute, "s": key.scope_key, "m": key.member, "at": t},
+        ).fetchone()
+        return row["start"] if row else None
+
     def materialize(self, tenant: str, key: Key, intervals: list[Interval], known_from: datetime,
-                    derived: bool = False) -> tuple[list[Interval], list[Interval]]:
+                    derived: bool = False, since: datetime | None = None) -> tuple[list[Interval], list[Interval]]:
         """Make `intervals` the current belief for `key` from `known_from` on.
 
-        Returns (closed, opened). Beliefs that stop holding get their `known` range
-        closed rather than deleted, so every earlier state stays queryable.
+        With `since`, `intervals` describe valid time from `since` on and only current
+        beliefs overlapping [since, ∞) are compared. Returns (closed, opened). Beliefs
+        that stop holding get their `known` range closed rather than deleted, so every
+        earlier state stays queryable.
         """
         rows = self.conn.execute(
             """SELECT belief.*, lower(known) AS known_from FROM belief
                WHERE tenant = %s AND entity_id = %s AND attribute = %s AND scope_key = %s AND member = %s
-               AND upper_inf(known)""",
-            (tenant, key.entity, key.attribute, key.scope_key, key.member),
+               AND known @> 'infinity'::timestamptz AND valid && tstzrange(%s, NULL)""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member, since),
         ).fetchall()
         current = {r["signature"]: r for r in rows}
         wanted = {iv.signature(): iv for iv in intervals}
@@ -363,16 +431,91 @@ class Store:
             opened.append(iv)
             self.conn.execute(
                 """INSERT INTO belief (tenant, entity_id, attribute, scope, scope_key, member, status, value,
-                                       alternatives, support, corroboration, start_exact, earliest_start, derived,
-                                       justification, signature, valid, known)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::tstzrange, %s::tstzrange)""",
+                                       alternatives, start_exact, earliest_start, derived, justification, signature,
+                                       valid, known)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::tstzrange, %s::tstzrange)""",
                 (tenant, key.entity, key.attribute, Jsonb(scope), key.scope_key, key.member, iv.status,
-                 Jsonb(iv.value) if iv.status == "accepted" else None,
-                 Jsonb([{"value": a.value, "support": a.support} for a in iv.alternatives]),
-                 iv.support, iv.corroboration, iv.start_exact, iv.earliest_start, derived, Jsonb(iv.justification),
+                 Jsonb(iv.value) if iv.status == "accepted" else None, Jsonb([a.value for a in iv.alternatives]),
+                 iv.start_exact, iv.earliest_start, derived, Jsonb(iv.justification),
                  sig, Range(iv.start, iv.end, "[)"), Range(known_from, None, "[)")),
             )
         return closed, opened
+
+    # ----------------------------------------------------------- checkpoints
+    def checkpoint_before(self, tenant: str, key: Key, t: datetime, policy: str) -> Seed | None:
+        """State after the last group of `key` that starts before `t`, if computed under `policy`."""
+        row = self.conn.execute(
+            """SELECT group_at, state, policy FROM checkpoint WHERE tenant = %s AND entity_id = %s
+               AND attribute = %s AND scope_key = %s AND member = %s AND group_at < %s
+               ORDER BY group_at DESC LIMIT 1""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member, t),
+        ).fetchone()
+        return Seed(row["group_at"], row["state"]) if row and row["policy"] == policy else None
+
+    def replace_checkpoints(self, tenant: str, key: Key, after: datetime | None,
+                            checkpoints: list[tuple[datetime, dict[str, Any]]], policy: str) -> None:
+        """Replace the checkpoints of groups later than `after` (all of them when `after` is None)."""
+        same_key = (tenant, key.entity, key.attribute, key.scope_key, key.member)
+        if after is None:
+            self.conn.execute("""DELETE FROM checkpoint WHERE tenant = %s AND entity_id = %s AND attribute = %s
+                                 AND scope_key = %s AND member = %s""", same_key)
+        else:
+            self.conn.execute("""DELETE FROM checkpoint WHERE tenant = %s AND entity_id = %s AND attribute = %s
+                                 AND scope_key = %s AND member = %s AND group_at > %s""", (*same_key, after))
+        if checkpoints:
+            with self.conn.cursor() as cur:
+                cur.executemany(
+                    """INSERT INTO checkpoint (tenant, entity_id, attribute, scope_key, member, group_at, state,
+                                               policy)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                    [(tenant, key.entity, key.attribute, key.scope_key, key.member, at, Jsonb(state), policy)
+                     for at, state in checkpoints],
+                )
+
+    # -------------------------------------------------------------- evidence
+    def open_links(self, tenant: str, claim_ids: list[str]) -> dict[str, tuple[str, Any, datetime]]:
+        """Current (role, value, at) of each claim that supports or corroborates something now."""
+        if not claim_ids:
+            return {}
+        rows = self.conn.execute(
+            """SELECT claim_id, role, value, at FROM evidence WHERE tenant = %s AND claim_id = ANY(%s)
+               AND upper_inf(known)""",
+            (tenant, claim_ids),
+        ).fetchall()
+        return {r["claim_id"]: (r["role"], r["value"], r["at"]) for r in rows}
+
+    def set_links(self, tenant: str, key: Key, ended: list[str],
+                  started: list[tuple[str, str, Any, datetime]], known_from: datetime) -> None:
+        """End the current links of `ended` claims and add `started` (claim, role, value, at) links."""
+        if ended:
+            self.conn.execute(
+                """DELETE FROM evidence WHERE tenant = %s AND claim_id = ANY(%s) AND upper_inf(known)
+                   AND lower(known) = %s""",  # never visible to any reader
+                (tenant, ended, known_from),
+            )
+            self.conn.execute(
+                """UPDATE evidence SET known = tstzrange(lower(known), %s, '[)') WHERE tenant = %s
+                   AND claim_id = ANY(%s) AND upper_inf(known)""",
+                (known_from, tenant, ended),
+            )
+        if started:
+            with self.conn.cursor() as cur:
+                cur.executemany(
+                    """INSERT INTO evidence (tenant, entity_id, attribute, scope_key, member, claim_id, role, value,
+                                             at, known)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, tstzrange(%s, NULL, '[)'))""",
+                    [(tenant, key.entity, key.attribute, key.scope_key, key.member, cid, role, Jsonb(value), at,
+                      known_from) for cid, role, value, at in started],
+                )
+
+    def evidence_in(self, tenant: str, key: Key, valid: Range, known_by: datetime) -> list[dict[str, Any]]:
+        """Links of `key` that count within `valid`, as known at `known_by`, oldest first."""
+        return self.conn.execute(
+            """SELECT claim_id, role, value, at FROM evidence WHERE tenant = %s AND entity_id = %s
+               AND attribute = %s AND scope_key = %s AND member = %s AND %s::tstzrange @> at
+               AND known @> %s::timestamptz ORDER BY at, claim_id""",
+            (tenant, key.entity, key.attribute, key.scope_key, key.member, valid, known_by),
+        ).fetchall()
 
     def belief_at(self, tenant: str, key: Key, valid_at: datetime, known_by: datetime) -> dict[str, Any] | None:
         return self.conn.execute(

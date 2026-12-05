@@ -2,6 +2,16 @@
 
 Each checkpoint is tagged in git (`checkpoint-X.Y`) so research and code can be navigated together.
 
+## 0.5 · 5 December 2026 · incremental writes
+
+- Research first: the [efficiency review](docs/research/efficiency-review.md) found that every write reprocessed the whole history of its fact (2,000 writes to one fact: 15 → 134 ms per write for repeated readings, 24 → 331 ms for value changes) and that agreeing readings re-saved the belief with an ever longer evidence list (88.6 MB of beliefs for 1.3 MB of evidence). The [vector matching check](docs/research/vector-matching.md) tested finding facts by embedding similarity: the nearest stored fact was the right one for 13–17% of 400 updates, and "newest version wins" answered 15 of 24 scenario questions even with perfect matching (MemoryMesh: 24 of 24).
+- The sweep records its state after each group of simultaneous claims (a checkpoint). A write resumes from the last checkpoint its evidence cannot reach and reprocesses only what comes after. Checkpoints carry the policy version, so a changed domain pack never resumes from stale state.
+- Evidence links replace the evidence lists stored in beliefs: an agreeing reading adds one link, and a belief gets a new version only when what it asserts changes. Answers read the links as known at their known-by time.
+- Beliefs and derived conclusions are compared and written only for the changed time range; a derived conclusion is recomputed only when its premise changed. Indexes now serve "current beliefs in a range", checkpoints and copies.
+- Measured on the same 2,000-write benchmark (`backend/bench/history_depth.py`): write time stays flat as the history grows, and the repeated readings take 2 belief rows instead of 4,000 (under 0.01 MB, plus 0.7 MB of links and checkpoints).
+- Correctness: `tests/test_incremental.py` writes random histories with an incremental and a full-recompute engine and requires identical stored state (beliefs with their known-time history, evidence, statuses, decisions, checkpoints), plus a 300-reading history and a mid-history policy change. 222 random histories were identical during development. 46 tests in total.
+- Schema version 2: run `mm init --reset` once (stored memories are dropped and can be replayed; the extraction cache is kept).
+
 ## 0.4 · 5 December 2026 · free text with a local 4B model
 
 - Free-text evidence is read by Qwen3.5-4B (IQ4_XS) under llama.cpp, on the CPU only: every GPU is hidden from llama.cpp, verified by unchanged VRAM. No API key; no text leaves the machine (`scripts/llm-server.sh`).

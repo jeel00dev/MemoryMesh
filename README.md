@@ -2,7 +2,7 @@
 
 Conflict-aware, time-aware long-term memory for AI agents. When new information arrives, MemoryMesh decides whether it should **replace, modify, coexist with or reject** what it already holds, and it keeps temporal validity, provenance, evidence strength, disputes, context and dependent conclusions. [Problem statement](docs/problem-statement.md)
 
-**Latest checkpoint 0.4 · 5 December 2026 · free text with a local 4B model** · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
+**Latest checkpoint 0.5 · 5 December 2026 · incremental writes** · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
 ## Quick start
 
@@ -11,9 +11,9 @@ Requires Docker and [uv](https://docs.astral.sh/uv/).
 ```sh
 docker compose up -d                       # PostgreSQL 18 on 127.0.0.1:5433
 cd backend && uv sync
-uv run mm init                             # create the schema
+uv run mm init                             # create the schema (after upgrading from 0.4: mm init --reset)
 uv run mm replay ../scenarios/server-a.yaml   # decisions, answers and checks
-uv run pytest                              # 22 tests, including every decision rule
+uv run pytest                              # 44 tests, including every decision rule and incremental = full
 ```
 
 Ask questions of a replayed scenario:
@@ -49,10 +49,11 @@ uv run mm eval-extract --details           # measured agreement with the hand-wr
 - Context: environment-scoped facts, multi-valued facts, and questions about ambiguous context instead of guesses.
 - Derived conclusions recomputed when their premises change, including certain answers across unresolved disputes.
 - Order-independent, idempotent writes; a database constraint against two beliefs for one fact and time.
+- Incremental writes: each write resumes from a stored checkpoint, so its cost does not grow with a fact's history, and an agreeing reading adds one evidence link instead of a new belief version. Random histories written incrementally and by full recomputation give identical stored state.
 
 - Free-text evidence read by a local 4B model on the CPU. Output is constrained to the domain's schema; any fact whose quote isn't in the message is dropped; dates are resolved in code; results are cached. The model reads, and only the engine decides.
 
-The API and MCP server, the web UI and the flagship fleet-operations demo come next ([checkpoints](docs/architecture.md#9-checkpoints)).
+The API and MCP server, the web UI and the flagship fleet-operations demo come next ([checkpoints](docs/architecture.md#9-checkpoints)). Why the engine keys facts instead of matching them by vector similarity: [vector matching check](docs/research/vector-matching.md).
 
 ## Repository map
 
@@ -60,12 +61,12 @@ The API and MCP server, the web UI and the flagship fleet-operations demo come n
 |---|---|
 | [`docs/problem-statement.md`](docs/problem-statement.md) | The hackathon brief and where each requirement is implemented |
 | [`docs/architecture.md`](docs/architecture.md) | Design, semantics, guarantees, scale notes and roadmap |
-| [`docs/research/`](docs/research/problem-and-outcomes.md) | Research checkpoints 0.1 and 0.2 (below) |
+| [`docs/research/`](docs/research/problem-and-outcomes.md) | Research checkpoints 0.1 and 0.2 (below), the [efficiency review](docs/research/efficiency-review.md) and the [vector matching check](docs/research/vector-matching.md) |
 | [`backend/memorymesh/`](backend/memorymesh) | The engine: policy, timeline, adjudication, derivation, store, queries, CLI |
 | [`scenarios/`](scenarios) | Domain packs and replayable scenarios with expected decisions and answers; [`heldout/`](scenarios/heldout) messages never used to tune the prompt |
 | [`scripts/llm-server.sh`](scripts/llm-server.sh) | Starts the local model server, CPU only by default |
 | [`backend/tests/`](backend/tests) | Engine, scenario and property tests |
-| [`backend/bench/smoke.py`](backend/bench/smoke.py) | Smoke measurement of write and read paths |
+| [`backend/bench/`](backend/bench) | `smoke.py` (write and read paths on a synthetic fleet), `history_depth.py` (cost against one fact's history), `newest_wins.py` and `vector_identity.py` (baselines for the vector matching check) |
 
 ## Research guide
 

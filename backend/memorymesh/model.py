@@ -169,16 +169,18 @@ class Interval:
         return [a.value for a in self.alternatives]
 
     def signature(self) -> str:
-        """Stable identity used to diff timeline versions."""
+        """Identity of what this belief asserts, used to diff timeline versions.
+
+        Evidence lists are deliberately left out: another agreeing reading is recorded
+        as an evidence link, not as a new version of the belief.
+        """
         return canonical_json(
             {
                 "start": self.start.isoformat(),
                 "end": self.end.isoformat() if self.end else None,
                 "status": self.status,
                 "value": self.value,
-                "alternatives": [{"value": a.value, "support": sorted(a.support)} for a in self.alternatives],
-                "support": sorted(self.support),
-                "corroboration": sorted(self.corroboration),
+                "alternatives": sorted(canonical_json(a.value) for a in self.alternatives),
                 "start_exact": self.start_exact,
                 "earliest_start": self.earliest_start.isoformat() if self.earliest_start else None,
                 "justification": self.justification,
@@ -188,9 +190,27 @@ class Interval:
 
 @dataclass
 class Timeline:
+    """The accepted history of one key, or the part of it from `since` on.
+
+    A full computation has `since` None. An incremental one resumes from a stored
+    checkpoint: `intervals` then cover valid time from `since` on, `statuses` cover
+    the claims it reprocessed, and `history_before` says whether accepted history
+    exists before `since`.
+    """
+
     key: Key
     intervals: list[Interval] = field(default_factory=list)
     statuses: dict[str, tuple[ClaimStatus, str]] = field(default_factory=dict)
+    since: datetime | None = None
+    history_before: bool = False
+    resumed_after: datetime | None = None  # group_at of the checkpoint the sweep resumed from
+    checkpoints: list[tuple[datetime, dict[str, Any]]] = field(default_factory=list)
+    positions: dict[str, datetime] = field(default_factory=dict)  # where a copy counts: its origin's anchor
+
+    @property
+    def empty(self) -> bool:
+        """No accepted history at all for this key."""
+        return not self.intervals and not self.history_before
 
     def at(self, t: datetime) -> Interval | None:
         for interval in self.intervals:

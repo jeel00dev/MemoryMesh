@@ -2,7 +2,7 @@
 
 [Project README](../README.md) · [Problem statement](problem-statement.md) · [Research](research/problem-and-outcomes.md) · [Solution studies](research/solutions/README.md)
 
-**Checkpoint 0.4 · 5 December 2026.** The core engine (0.3) turns typed evidence into explained decisions and bitemporal answers with provenance, with no language model involved. Checkpoint 0.4 adds free-text input. A local 4B model runs on the CPU only, so no API key is needed and no text leaves the machine. The API and MCP server and the web UI are next.
+**Checkpoint 0.5 · 5 December 2026.** The core engine (0.3) turns typed evidence into explained decisions and bitemporal answers with provenance, with no language model involved. Checkpoint 0.4 adds free-text input. A local 4B model runs on the CPU only, so no API key is needed and no text leaves the machine. Checkpoint 0.5 makes writes incremental: a write costs what it changes rather than the length of a fact's history, and storage grows with the evidence ([efficiency review](research/efficiency-review.md)). The API and MCP server and the web UI are next.
 
 ## 1. What MemoryMesh does
 
@@ -23,30 +23,32 @@ The design principle is **language model at the edges, deterministic core**. A m
 ## 3. System overview
 
 ```
-WRITE  (one transaction per observation; serialised per key, parallel across keys)
+WRITE  (one transaction per observation; serialised per tenant, whose recorded time only moves forward)
   observation (receipt · chat · ticket · wiki · probe · API event)
    → observation log     immutable, idempotent (id, producer event id, content hash)
    → typed claims        structured sources: as sent       | free text: local 4B model + guards (0.4)
    → resolve entity      id, alias, slug and fuzzy match against known entities
-   → recompute key       timeline = f(all claims for the key, domain policy)   [timeline.py]
+   → recompute key       timeline = f(claims, policy), resumed from the last    [timeline.py]
+                         checkpoint the new evidence cannot reach (0.5)
    → decide              classify the change, rule id + reason                  [adjudicate.py]
-   → persist             claim statuses, bitemporal beliefs, decisions, derived conclusions
+   → persist             claim statuses, evidence links, bitemporal beliefs, checkpoints,
+                         decisions, derived conclusions (each only for the changed time range)
 
 READ   (index lookups; no language model on the structured path)
   (entity, attribute, context, valid_at, known_by)
    → belief row → value | dispute | unknown, with interval, evidence chain, strength, plans
-  REST + MCP (0.5) · UI: graph, two time sliders (0.5) · free-text questions → typed query (planned)
+  REST + MCP (0.6) · UI: graph, two time sliders (0.6) · free-text questions → typed query (planned)
 ```
 
 | Module | Responsibility |
 |---|---|
 | `policy.py` | Domain packs: attributes, context dimensions, cardinality, source authority and thresholds, derivation rules |
-| `timeline.py` | Pure function from a claim set to the accepted history of one key, plus a status and reason per claim |
+| `timeline.py` | Pure function from a claim set to the accepted history of one key, plus a status and reason per claim; resumable from a checkpoint |
 | `adjudicate.py` | Names what one claim changed, as one of seven actions with a stable rule id |
 | `derive.py` | Derived conclusions from premise timelines; certain answers across disputes |
 | `engine.py` | Write path and transaction boundaries |
 | `query.py` | Read path: answers, timelines, belief evolution, fleet queries, explanations |
-| `store.py`, `schema.sql` | All SQL; bitemporal belief table |
+| `store.py`, `schema.sql` | All SQL; bitemporal belief and evidence tables, checkpoints |
 | `extract.py`, `llm.py`, `timeparse.py` | Free text → typed claims: prompt and schema from the domain pack, local model client, deterministic guards, date resolution |
 | `evaluate.py` | Extraction measured against hand-written claims, decisions and answers |
 | `scenario.py`, `cli.py` | Replayable scenarios with expected outcomes; the `mm` command |
@@ -59,9 +61,13 @@ READ   (index lookups; no language model on the structured path)
 | **Claim** | One typed assertion: entity, attribute, context (scope), value, modality (observed, reported, planned, hypothetical), effective time (`valid_from`, optional `valid_to`), whether the start is exact, authority, evidence text | Only its status changes |
 | **Key** | (entity, attribute, context[, member]). Claims compete only within one key | n/a |
 | **Decision** | The outcome of one claim: action, rule id, reason, affected claims, derived effects, policy version | Append-only |
-| **Belief** | One interval of accepted state or dispute, with `valid` (when it held in the world) and `known` (when MemoryMesh held that belief) ranges, support and corroboration | Only `known` is closed when the belief is revised |
+| **Belief** | One interval of accepted state or dispute, with `valid` (when it held in the world) and `known` (when MemoryMesh held that belief) ranges | Only `known` is closed when what the belief asserts changes |
+| **Evidence link** | A claim that supports or corroborates a key, the point in valid time it counts for (a copy counts at its origin), and a `known` range. Answers read the links that fall inside a belief's interval, as known at the question's known-by time | Only `known` is closed when the claim's role changes |
+| **Checkpoint** | The sweep state of a key after each group of simultaneous claims. A write resumes from the last checkpoint its evidence cannot reach | A cache, rebuilt from claims |
 
 A database constraint (`belief_no_overlap`, GiST exclusion) guarantees that a key never holds two beliefs for the same valid time and the same known time.
+
+Until 0.4 each belief stored its evidence lists, so every agreeing reading wrote a new version of the belief with a longer list: storage grew with the square of the readings. Since 0.5 a reading adds one evidence link, and a belief gets a new version only when what it asserts changes ([efficiency review](research/efficiency-review.md)).
 
 ## 5. Semantics
 
@@ -136,6 +142,7 @@ Copies are listed but never counted as independent. A calibrated probability nee
 | One belief per key and time | GiST exclusion constraint `belief_no_overlap` |
 | Every decision is explained | Each decision stores a rule id, a reason and its policy version. `test_every_decision_rule_is_exercised` covers all 19 rule ids |
 | Expected answers on the research fixture | `scenarios/server-a.yaml`: the six questions of the research trace plus three more, 22 checks |
+| Incremental writes store what full recomputation stores | `test_incremental.py`: random histories (backdated, simultaneous and copied evidence, disputes, amendments before and after what they amend, retractions, plans, explicit ends, multi-valued attributes, missing context) are written by an incremental and by a full-recompute engine. Beliefs with their known-time history, evidence links, claim statuses, decisions and checkpoints must be identical: 12 histories per test run, plus a 300-reading history. During development, 210 more histories (150 of 30 observations, 60 of 80) were also identical |
 
 ## 7. Scale
 
@@ -204,9 +211,10 @@ How to read this table:
 | 0.1 | Problem, failure modes, outputs, prior art | Done (research) |
 | 0.2 | Six reproducible solution experiments, scale protocol | Done (research) |
 | 0.3 | Core engine, bitemporal store, decisions, derived conclusions, scenarios, CLI | Done |
-| **0.4** | Free-text extraction with a local 4B model on the CPU, deterministic guards, date resolution, entity matching, extraction cache, measured evaluation with a held-out set | **Done** |
-| 0.5 | REST + MCP server, web UI (memory graph, two time sliders, decision log, evidence panel), flagship fleet-operations demo | Next |
-| 0.6 | Baselines (naive retrieval, newest-wins, full context), accuracy, cost and latency at scale | Planned |
+| 0.4 | Free-text extraction with a local 4B model on the CPU, deterministic guards, date resolution, entity matching, extraction cache, measured evaluation with a held-out set | Done |
+| **0.5** | Incremental write path: checkpoints, evidence links, range-limited beliefs and derived conclusions, differential test against full recomputation. Research: [efficiency review](research/efficiency-review.md), [vector matching check](research/vector-matching.md) | **Done** |
+| 0.6 | REST + MCP server, web UI (memory graph, two time sliders, decision log, evidence panel), flagship fleet-operations demo | Next |
+| 0.7 | Baselines (naive retrieval, newest-wins, full context), accuracy, cost and latency at scale | Planned |
 | 1.0 | Hackathon submission | Planned |
 
 ## 10. Known limitations
@@ -215,6 +223,7 @@ How to read this table:
 - Contradictions are detected between simultaneous claims. Two claims whose *explicit* intervals overlap at different anchors are treated as a change, not a dispute.
 - Effective times are instants. A fuzzy period ("last week", "next sprint") currently falls back to the time of the report; it should become a window with uncertain bounds.
 - Extraction speed depends on free CPU. With a Blender render using about 10 of 12 threads, a message took about 24 s; cached messages are instant.
-- Derivation rules are value maps over one premise. Rules over several premises, and agent-recorded decisions with premises checked at read time, are planned for 0.5.
+- Derivation rules are value maps over one premise. Rules over several premises, and agent-recorded decisions with premises checked at read time, are planned. A derived attribute with several rules is recomputed over its whole timeline when a premise changes; with one rule, only from the changed range.
+- A write costs what it changes. Evidence backdated far into a long history therefore costs in proportion to the history after its effective time.
 - Writes take a per-tenant lock to keep `recorded_at` monotonic. Scale-out moves this to per-key ordering with a hybrid logical clock.
 - Access control is not yet enforced at read time. The schema keeps provenance per claim so permissions can be applied through derived answers ([research](research/foundations.md#7-historical-facts-and-current-permissions)).
