@@ -82,6 +82,8 @@ export type Lineage = {
            status?: string; rule?: string; claim?: string; value?: unknown }[];
 };
 
+export type ActivityDay = { day: string; evidence: number; decisions: Record<string, number> };
+
 export type MemoryGraph = {
   sources: { id: string; name: string; kind: string; authority: number }[];
   subjects: { entity: string; name: string }[];
@@ -136,6 +138,7 @@ export const api = {
     call<Which>(`/v1/${m}/which?${query({ attribute, value, context: contextParam(context), true_at: trueAt, known_at: knownAt })}`),
   lineage: (m: string, entity: string) => call<Lineage>(`/v1/${m}/lineage?${query({ entity })}`),
   graph: (m: string) => call<MemoryGraph>(`/v1/${m}/graph`),
+  activity: (m: string, days = 30) => call<{ days: ActivityDay[] }>(`/v1/${m}/activity?days=${days}`),
   ledger: (m: string, limit = 60) => call<{ decisions: Decision[]; inbox: Message[] }>(`/v1/${m}/ledger?limit=${limit}`),
   remember: (m: string, body: unknown) =>
     call<{ queued: boolean; inbox?: string; decisions?: Decision[]; observation?: string; status?: string; note?: string }>(

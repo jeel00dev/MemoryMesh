@@ -173,6 +173,11 @@ def create_app(dsn: str | None = None, packs_dir: Path | None = None, ui_dir: Pa
         """What this memory holds now, its sources, and the vocabulary of its domain."""
         return m.catalog(tenant)
 
+    @app.get("/v1/{tenant}/activity", tags=["memory"], dependencies=guard)
+    def activity(m: Mesh, tenant: str, days: Annotated[int, Query(ge=1, le=366)] = 30) -> dict:
+        """Evidence received and decisions made per day, by action: the overview's activity chart."""
+        return m.activity(tenant, days)
+
     @app.get("/v1/{tenant}/graph", tags=["memory"], dependencies=guard)
     def graph(m: Mesh, tenant: str) -> dict:
         """The whole memory as a graph: which sources made how many claims about which subjects, by status."""

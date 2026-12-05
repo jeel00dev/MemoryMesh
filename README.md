@@ -27,7 +27,7 @@ curl -G localhost:8700/v1/fleet/recall -d entity=pay-api-01 \
   -d attribute=runtime.default_python -d context=env:prod
 ```
 
-The UI's Connect page has the same snippets for Claude Desktop, Cursor and VS Code, and `/docs` serves the OpenAPI reference. `uv run pytest` runs 58 tests, including every decision rule, incremental = full recomputation, and the API and MCP tools.
+The UI's Connect page has the same snippets for Claude Desktop, Cursor and VS Code, and `/docs` serves the OpenAPI reference. `uv run pytest` runs 59 tests, including every decision rule, incremental = full recomputation, and the API and MCP tools.
 
 ### Command line
 
@@ -69,15 +69,15 @@ uv run mm eval-extract --details           # measured agreement with the hand-wr
 
 - Free-text evidence read by a local 4B model on the CPU. Output is constrained to the domain's schema; any fact whose quote isn't in the message is dropped; dates are resolved in code; results are cached. The model reads, and only the engine decides.
 - One service, three interfaces with the same verbs (remember, recall, why, history, which): a REST API with live decisions over server-sent events, an MCP server for any agent, and a web UI. Errors carry a code and a hint; an optional bearer token protects everything but the health check.
-- The web UI shows each fact on one time axis in two lanes: the value over time, and when each piece of evidence arrived. Drag the playhead, or press Replay, to see what was known at any moment; every answer links to the evidence and decisions behind it. There is also an overview with what needs attention, a live activity log, search (⌘K or Ctrl K), and a form for adding facts or free-text messages.
-- A memory graph at two levels. The whole memory shows which sources made claims about which subjects, coloured by what became of them. Each subject opens into its lineage: sources, evidence (oldest first), facts and the conclusions derived from them, with copies, amendments and withdrawals drawn between pieces of evidence. Hovering a node traces everything it feeds and everything it rests on.
+- The web UI shows each fact on one time axis in two lanes: the value over time, and when each piece of evidence arrived. Drag the playhead, or press Replay, to see what was known at any moment; every answer links to the evidence and decisions behind it. There is also an overview laid out like a usage dashboard, a live activity log, search (⌘K or Ctrl K), and a form for adding facts or free-text messages. A warm dark theme is the default, with a light one.
+- A memory graph at two levels, drawn as a node board like Blender's node editor (pan, zoom, drag nodes). The whole memory shows which sources made claims about which subjects, coloured by what became of them. Each subject opens into its lineage: sources, evidence (oldest first), facts and the conclusions derived from them, with copies, amendments and withdrawals wired between pieces of evidence. Hovering a node traces everything it feeds and everything it rests on.
 - A flagship scenario, `scenarios/fleet-week.yaml`: a week on call for 10 servers, 22 pieces of evidence that exercise every decision type, and 15 questions with expected answers.
 
 Baselines and measurements at scale come next ([checkpoints](docs/architecture.md#9-checkpoints)). Why the engine keys facts instead of matching them by vector similarity: [vector matching check](docs/research/vector-matching.md).
 
-| Overview | A dispute, dark theme |
+| Overview | A dispute, light theme |
 |---|---|
-| ![Overview: facts, what needs attention, source trust](docs/images/overview.png) | ![Two probes disagree at equal weight until a deploy receipt settles it](docs/images/fact-dispute-dark.png) |
+| ![Overview: headline numbers, decisions per day, what needs attention, sources and subjects](docs/images/overview.png) | ![Two probes disagree at equal weight until a deploy receipt settles it](docs/images/fact-dispute-light.png) |
 | **Memory graph** | **One subject's lineage** |
 | ![Who says what about whom, with one source traced](docs/images/graph.png) | ![A wiki page that copies a deploy receipt, and what follows from it](docs/images/graph-lineage.png) |
 | **Activity** | **Connect** |

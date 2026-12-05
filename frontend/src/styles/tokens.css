@@ -1,82 +1,87 @@
-/* Design tokens. Every colour, radius, shadow and type size the UI uses is named here.
-   Scales are Radix Colors (12 steps, each with one job); light values on :root, dark on .dark.
-   Neutrals: slate. Accent: indigo, for actions, selection and focus only. Status: green, amber, tomato.
-   Chart hues (indigo for beliefs, tomato for disputes) pass the dataviz checks in both themes.
-   Neither theme is pure white or black: light is white cards on a cool grey canvas, dark is a dimmed grey.
-   Every text colour clears WCAG 4.5:1 on the surfaces it sits on (status text measured on its own soft fill). */
-
-@import "@radix-ui/colors/slate.css";
-@import "@radix-ui/colors/slate-dark.css";
-@import "@radix-ui/colors/slate-alpha.css";
-@import "@radix-ui/colors/slate-dark-alpha.css";
-@import "@radix-ui/colors/indigo.css";
-@import "@radix-ui/colors/indigo-dark.css";
-@import "@radix-ui/colors/indigo-alpha.css";
-@import "@radix-ui/colors/indigo-dark-alpha.css";
-@import "@radix-ui/colors/green.css";
-@import "@radix-ui/colors/green-dark.css";
-@import "@radix-ui/colors/green-alpha.css";
-@import "@radix-ui/colors/green-dark-alpha.css";
-@import "@radix-ui/colors/amber.css";
-@import "@radix-ui/colors/amber-dark.css";
-@import "@radix-ui/colors/amber-alpha.css";
-@import "@radix-ui/colors/amber-dark-alpha.css";
-@import "@radix-ui/colors/tomato.css";
-@import "@radix-ui/colors/tomato-dark.css";
-@import "@radix-ui/colors/tomato-alpha.css";
-@import "@radix-ui/colors/tomato-dark-alpha.css";
+/* Design tokens: one warm palette for the whole app, built from six swatches
+     #1A120E  #3A2418  #6B4A2E  #A88462  #D5C4AE  #4A4A46
+   plus the copper glow behind them. Surfaces, lines and text come from the swatches.
+   The swatches are too muted to tell chart series apart (OKLCH chroma 0.02–0.07), so data marks use
+   copper, verdigris and rose, each checked for colour-blind separation in both themes.
+   Every text colour measures at least 4.5:1 (WCAG AA) on the surfaces it sits on.
+   Dark is the default; `.light` switches the whole app. */
 
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 
-  /* surfaces: canvas < card < raised; the sidebar shares the canvas and recedes */
-  --canvas: #f4f5f7;
-  --card: #ffffff;
-  --raised: #ffffff;
-  --well: var(--slate-3);
-  --hover: var(--slate-a3);
-  --active: var(--slate-a4);
+  /* surfaces: frame < panel < card < raised */
+  --app: #130d0a;            /* frame and sidebar rail */
+  --panel: #1a120e;          /* the inset main panel */
+  --card: #211712;
+  --raised: #2a1e17;         /* menus, dialogs, popovers */
+  --well: #120c09;           /* code, insets, segmented tracks */
+  --hover: rgba(213, 196, 174, 0.06);
+  --active: rgba(213, 196, 174, 0.1);
 
   /* lines */
-  --line: var(--slate-a4);
-  --line-strong: var(--slate-a6);
+  --line: rgba(213, 196, 174, 0.09);
+  --line-strong: rgba(213, 196, 174, 0.16);
 
   /* text */
-  --text: var(--slate-12);
-  --text-2: var(--slate-11);
-  --text-3: #6b6e77;
+  --text: #f2eadf;
+  --text-2: #c4b29c;
+  --text-3: #a39079;
 
-  /* accent */
-  --accent: var(--indigo-9);
-  --accent-hover: var(--indigo-10);
-  --accent-text: var(--indigo-11);
-  --accent-soft: var(--indigo-a3);
-  --accent-soft-2: var(--indigo-a4);
-  --focus: var(--indigo-8);
+  /* accent: sand for primary actions, copper for highlights */
+  --accent: #d5c4ae;
+  --accent-hover: #e4d7c6;
+  --accent-ink: #1a120e;
+  --accent-text: #e79b5c;
+  --accent-soft: rgba(221, 124, 51, 0.14);
+  --accent-soft-2: rgba(221, 124, 51, 0.24);
+  --glow: #dd7c33;
+  --focus: #e79b5c;
 
-  /* status: background, text */
-  --ok-bg: var(--green-a3);    --ok: #18794e;
-  --warn-bg: var(--amber-a3);  --warn: #8a4f00;
-  --bad-bg: var(--tomato-a3);  --bad: #c22f12;
-  --mute-bg: var(--slate-a3);  --mute: var(--slate-11);
+  /* status: text and a quiet fill */
+  --ok: #9bc28c;   --ok-bg: rgba(155, 194, 140, 0.12);
+  --warn: #e8ae55; --warn-bg: rgba(232, 174, 85, 0.12);
+  --bad: #ee7660;  --bad-bg: rgba(238, 118, 96, 0.12);
+  --mute: #c4b29c; --mute-bg: rgba(213, 196, 174, 0.08);
 
-  /* chart marks (validated) */
-  --mark: #3e63dd;
-  --mark-dispute: #e54d2e;
-  --mark-neutral: var(--slate-9);
-  --belief: var(--indigo-a4);
-  --belief-old: var(--slate-a3);
-  --belief-dispute: var(--tomato-a4);
+  /* data marks (validated: dataviz checks, dark surface #211712) */
+  --mark: #dd7c33;            /* supports, changes */
+  --mark-2: #1fa79f;          /* confirmations */
+  --mark-dispute: #e0508c;    /* disputes */
+  --mark-neutral: #7a6d62;    /* everything else */
+  --belief: rgba(221, 124, 51, 0.26);
+  --belief-old: rgba(213, 196, 174, 0.08);
+  --belief-dispute: rgba(224, 80, 140, 0.24);
+
+  /* node graph: header colours run from raw input to refined knowledge */
+  --node-source: #6b4a2e;  --node-source-ink: #f2eadf;
+  --node-evidence: #4a4a46; --node-evidence-ink: #f2eadf;
+  --node-fact: #a88462;    --node-fact-ink: #1a120e;
+  --node-conclusion: #d5c4ae; --node-conclusion-ink: #1a120e;
+  --node-body: #241913;
+  --board: #110b08;
+  --board-dot: rgba(213, 196, 174, 0.09);
+
+  /* the copper sheen on hero surfaces */
+  --sheen-glow: rgba(221, 124, 51, 0.2);
+  --sheen-light: rgba(213, 196, 174, 0.1);
+  --sheen-arc: rgba(213, 196, 174, 0.07);
+
+  /* scrollbars */
+  --scroll: rgba(213, 196, 174, 0.16);
+  --scroll-hover: rgba(213, 196, 174, 0.3);
 
   /* materials */
+  --r-xs: 4px;
   --r-sm: 6px;
   --r-md: 8px;
   --r-lg: 12px;
-  --r-xl: 16px;
-  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.06);
-  --shadow-pop: 0 0 0 1px var(--slate-a4), 0 8px 24px -4px rgba(16, 24, 40, 0.12), 0 2px 6px rgba(16, 24, 40, 0.06);
-  --overlay: rgba(17, 17, 19, 0.32);
+  --r-xl: 14px;
+  --r-2xl: 16px;
+  --shadow-xs: none;
+  --shadow-sm: 0 1px 0 rgba(255, 245, 230, 0.03) inset;
+  --shadow-node: 0 10px 28px -10px rgba(0, 0, 0, 0.7);
+  --shadow-pop: 0 0 0 1px rgba(213, 196, 174, 0.12), 0 18px 44px -10px rgba(0, 0, 0, 0.7);
+  --overlay: rgba(8, 5, 3, 0.62);
 
   /* type */
   --font: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -87,27 +92,49 @@
   --med: 200ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-.dark {
-  color-scheme: dark;
-  --canvas: #17181b;
-  --card: #1d1e22;
-  --raised: #24262a;
-  --well: #131417;
-  --hover: var(--slate-a3);
-  --active: var(--slate-a4);
-  --line: var(--slate-a4);
-  --line-strong: var(--slate-a6);
-  --text-3: #8a8f98;
-  --ok: var(--green-11);
-  --warn: var(--amber-11);
-  --bad: var(--tomato-11);
-  --mark: #5b7ff0;
-  --mark-dispute: #ec6142;
-  --belief: var(--indigo-a5);
-  --belief-old: var(--slate-a4);
-  --belief-dispute: var(--tomato-a5);
-  --shadow-xs: none;
-  --shadow-sm: 0 0 0 1px var(--slate-a3);
-  --shadow-pop: 0 0 0 1px var(--slate-a5), 0 12px 32px -6px rgba(0, 0, 0, 0.6);
-  --overlay: rgba(0, 0, 0, 0.55);
+.light {
+  color-scheme: light;
+  --app: #e9e0d4;
+  --panel: #f6f1ea;
+  --card: #fffdf9;
+  --raised: #fffdf9;
+  --well: #efe7dc;
+  --hover: rgba(58, 36, 24, 0.05);
+  --active: rgba(58, 36, 24, 0.09);
+  --line: rgba(58, 36, 24, 0.1);
+  --line-strong: rgba(58, 36, 24, 0.18);
+  --text: #1f1510;
+  --text-2: #5e4a3a;
+  --text-3: #715c4a;
+  --accent: #3a2418;
+  --accent-hover: #4a2f20;
+  --accent-ink: #f6eee4;
+  --accent-text: #9a5420;
+  --accent-soft: rgba(196, 101, 28, 0.12);
+  --accent-soft-2: rgba(196, 101, 28, 0.2);
+  --glow: #c4651c;
+  --focus: #9a5420;
+  --ok: #346e33;   --ok-bg: rgba(52, 110, 51, 0.1);
+  --warn: #8f5b0e; --warn-bg: rgba(143, 91, 14, 0.1);
+  --bad: #a93a26;  --bad-bg: rgba(169, 58, 38, 0.1);
+  --mute: #5e4a3a; --mute-bg: rgba(58, 36, 24, 0.06);
+  --mark: #c4651c;
+  --mark-2: #008c84;
+  --mark-dispute: #c0306e;
+  --mark-neutral: #9a8b7e;
+  --belief: rgba(196, 101, 28, 0.2);
+  --belief-old: rgba(58, 36, 24, 0.07);
+  --belief-dispute: rgba(192, 48, 110, 0.16);
+  --node-body: #fffdf9;
+  --board: #efe7dc;
+  --board-dot: rgba(58, 36, 24, 0.14);
+  --sheen-glow: rgba(196, 101, 28, 0.13);
+  --sheen-light: rgba(255, 255, 255, 0.7);
+  --sheen-arc: rgba(58, 36, 24, 0.05);
+  --scroll: rgba(58, 36, 24, 0.2);
+  --scroll-hover: rgba(58, 36, 24, 0.34);
+  --shadow-sm: 0 1px 2px rgba(58, 36, 24, 0.05);
+  --shadow-node: 0 8px 22px -10px rgba(58, 36, 24, 0.35);
+  --shadow-pop: 0 0 0 1px rgba(58, 36, 24, 0.1), 0 16px 40px -12px rgba(58, 36, 24, 0.28);
+  --overlay: rgba(31, 21, 16, 0.32);
 }

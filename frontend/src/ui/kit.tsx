@@ -27,9 +27,6 @@ export function Badge({ tone = "mute", children, icon }: { tone?: Tone | "outlin
 }
 export const Dot = ({ tone }: { tone?: Tone }) => <span className={`dot ${tone ?? ""}`} />;
 export const Kbd = ({ children }: { children: ReactNode }) => <kbd className="kbd">{children}</kbd>;
-export function Avatar({ tone, children }: { tone?: Tone; children: ReactNode }) {
-  return <span className={`avatar ${tone ?? ""}`}>{children}</span>;
-}
 
 /* --------------------------------------------------------------- tooltip */
 export function Tip({ content, children, side = "top" }: { content: ReactNode; children: ReactNode; side?: "top" | "bottom" | "left" | "right" }) {

@@ -76,16 +76,20 @@ type Mesh = {
 const MeshContext = createContext<Mesh | null>(null);
 export const useMesh = () => useContext(MeshContext)!;
 
+// Dark is the default. (The key changed with the warm palette, so an earlier choice doesn't carry over.)
+const THEME_KEY = "mm-theme";
+
 function useThemeState(): [Theme, (t: Theme) => void] {
-  const [theme, setTheme] = useState<Theme>((localStorage.getItem("memorymesh-theme") as Theme) || "system");
+  const [theme, setTheme] = useState<Theme>((localStorage.getItem(THEME_KEY) as Theme) || "dark");
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       const dark = theme === "dark" || (theme === "system" && media.matches);
       document.documentElement.classList.toggle("dark", dark);
+      document.documentElement.classList.toggle("light", !dark);
     };
     apply();
-    localStorage.setItem("memorymesh-theme", theme);
+    localStorage.setItem(THEME_KEY, theme);
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
   }, [theme]);

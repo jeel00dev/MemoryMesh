@@ -242,8 +242,8 @@ export function TimeChart({ history, t, k, latest, onChange, onPick }: Props) {
         {/* true-at reading line */}
         <g className="handle" tabIndex={0} role="slider" aria-label="True at" aria-valuemin={start} aria-valuemax={end} aria-valuenow={t}
            aria-valuetext={when(t)} onKeyDown={keyT}>
-          <line x1={tx} x2={tx} y1={LANE_A.top - 8} y2={LANE_A.bottom + 4} stroke="var(--accent)" strokeWidth={2} />
-          <circle cx={tx} cy={LANE_A.top - 9} r={5} fill="var(--accent)" stroke="var(--card)" strokeWidth={2} />
+          <line x1={tx} x2={tx} y1={LANE_A.top - 8} y2={LANE_A.bottom + 4} stroke="var(--glow)" strokeWidth={2} />
+          <circle cx={tx} cy={LANE_A.top - 9} r={5} fill="var(--glow)" stroke="var(--card)" strokeWidth={2} />
           <rect className="focus-ring" x={tx - 9} y={LANE_A.top - 18} width={18} height={LANE_A.bottom - LANE_A.top + 26} rx={6} />
         </g>
       </svg>

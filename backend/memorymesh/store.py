@@ -604,6 +604,20 @@ class Store:
             (tenant,),
         ).fetchall()
 
+    def activity_by_day(self, tenant: str) -> dict[str, list[dict[str, Any]]]:
+        """Decisions per UTC day and action, and evidence per UTC day."""
+        decisions = self.conn.execute(
+            """SELECT (decided_at AT TIME ZONE 'UTC')::date AS day, action, count(*) AS n
+               FROM decision WHERE tenant = %s GROUP BY 1, 2 ORDER BY 1, 2""",
+            (tenant,),
+        ).fetchall()
+        evidence = self.conn.execute(
+            """SELECT (recorded_at AT TIME ZONE 'UTC')::date AS day, count(*) AS n
+               FROM observation WHERE tenant = %s GROUP BY 1 ORDER BY 1""",
+            (tenant,),
+        ).fetchall()
+        return {"decisions": decisions, "evidence": evidence}
+
     def source_subject_links(self, tenant: str) -> list[dict[str, Any]]:
         """Claims per source, subject and status: the edges of the whole-memory graph."""
         return self.conn.execute(

@@ -154,7 +154,7 @@ function FactDetail({ fact }: { fact: FactRef }) {
 
   return (
     <div className="stack" style={{ gap: 16, minWidth: 0 }}>
-      <div className="card">
+      <div className="card sheen fact-card">
         <div className="fact-head">
           <div className="grow" style={{ minWidth: 0 }}>
             <div className="meta">
@@ -320,7 +320,7 @@ export function DecisionList({ decisions }: { decisions: Decision[] }) {
         const expanded = open === d.seq;
         return (
           <div key={d.seq} className="timeline-item">
-            <span className={`node ${a.tone}`}><span className="node-dot" /></span>
+            <span className={`tl-node ${a.tone}`}><span className="tl-dot" /></span>
             <div style={{ minWidth: 0 }}>
               <button className="decision-head" onClick={() => setOpen(expanded ? null : d.seq)} aria-expanded={expanded}>
                 <Badge tone={a.tone}>{a.label}</Badge>

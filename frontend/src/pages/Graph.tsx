@@ -1,56 +1,108 @@
-// The memory graph, at two levels.
-//   Whole memory: sources → subjects; an edge per source and subject, as thick as its claims, coloured by
-//   what became of them. Click a subject to open its lineage.
-//   One subject:  sources → evidence (oldest first) → facts → conclusions, with copies, amendments and
-//   withdrawals drawn between pieces of evidence.
-// Hover or focus a node to trace everything it feeds and everything it rests on; click to see its details.
-import { ArrowUpRight, ChevronDown, CornerDownRight, Flag, Network, TriangleAlert } from "lucide-react";
+// The memory graph as a node board, in the manner of Blender's node editor.
+//   Whole memory: source nodes wired to subject nodes, a wire per source and subject, as thick as its claims
+//   and coloured by what became of them. Open a subject to see its lineage.
+//   One subject: sources → evidence (copies, amendments and withdrawals one column further right) → facts →
+//   conclusions. Every claim is an output socket on its evidence, coloured by its status.
+// Drag the canvas to pan, scroll to zoom, drag a node by its header; hover or focus traces a chain; click selects.
+import { ArrowUpRight, ChevronDown, Flag, Maximize2, Minus, Network, Plus, TriangleAlert, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { api, type Catalog, type Lineage, type LineageFact, type MemoryGraph } from "../api";
 import { attr, ctx, short, stamp, STATUS, value, when, type Tone } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { kindLabel, SourceIcon } from "../ui/brand";
-import { Badge, Button, Empty } from "../ui/kit";
+import { Badge, Button, Tip } from "../ui/kit";
 import { Loading } from "./Overview";
 
 /* ----------------------------------------------------------------- model */
-type EdgeTone = "support" | "dispute" | "other" | "plan" | "attention" | "said" | "derive" | "link";
-type NodeSpec = { id: string; label: string; content: ReactNode };
-type EdgeSpec = { from: string; to: string; tone: EdgeTone; width?: number; label?: string; arc?: boolean };
-type Spec = {
-  columns: { title: string; width: number; nodes: NodeSpec[]; lane?: number }[];
-  edges: EdgeSpec[];
-  /** Trace whole chains (lineage) or only neighbours (whole memory). */
-  transitive: boolean;
-  /** Quieter supporting edges until something is traced: for dense overviews. */
-  calm?: boolean;
-  nodeH?: number;
-  gap?: number;
-};
+type WireTone = "support" | "dispute" | "other" | "plan" | "attention" | "said" | "derive" | "link";
+type NodeType = "source" | "evidence" | "fact" | "conclusion" | "subject";
+type Row =
+  | { kind: "in" | "out"; socket: string; label: ReactNode; tone: WireTone }
+  | { kind: "line" | "text" | "value"; content: ReactNode };
+type BoardNode = { id: string; type: NodeType; column: number; width: number; title: ReactNode; aside?: ReactNode; label: string; rows: Row[] };
+type Wire = { from: string; to: string; tone: WireTone; width?: number };
 
-const toneOfStatus = (status: string): EdgeTone =>
+const TYPE_LABEL: Record<NodeType, string> = { source: "Source", evidence: "Evidence", fact: "Fact", conclusion: "Derived", subject: "Subject" };
+const TONE_COLOR: Record<WireTone, string> = {
+  support: "var(--mark)", dispute: "var(--mark-dispute)", other: "var(--mark-neutral)", plan: "var(--mark-neutral)",
+  attention: "var(--warn)", said: "var(--text-3)", derive: "var(--node-conclusion)", link: "var(--text-3)",
+};
+const LEGEND: [WireTone, string][] = [
+  ["support", "Supports"], ["dispute", "Disputes"], ["attention", "Needs context"], ["plan", "Plan"],
+  ["other", "Rejected or corrected"], ["said", "Said by"], ["derive", "Worked out by a rule"], ["link", "Copies, amends, withdraws"],
+];
+
+const toneOfStatus = (status: string): WireTone =>
   status === "accepted" || status === "corroborating" ? "support" : status === "disputed" ? "dispute"
     : status === "plan" ? "plan" : status === "needs_scope" ? "attention" : "other";
 
-function linkTone(statuses: Record<string, number>): EdgeTone {
+function linkTone(statuses: Record<string, number>): WireTone {
   const tones = new Set(Object.keys(statuses).map(toneOfStatus));
-  for (const t of ["dispute", "attention", "support", "plan"] as EdgeTone[]) if (tones.has(t)) return t;
+  for (const t of ["dispute", "attention", "support", "plan"] as WireTone[]) if (tones.has(t)) return t;
   return "other";
 }
 
-const LINK_WORD: Record<string, string> = { quotes: "copies", amends: "amends", retracts: "withdraws" };
+/* ---------------------------------------------------------------- layout */
+const HEAD = 32, ROW = 26, TEXT = 42, VALUE = 44, BODY_PAD = 6;
+const rowHeight = (r: Row) => (r.kind === "text" ? TEXT : r.kind === "value" ? VALUE : ROW);
+const nodeHeight = (n: BoardNode) => HEAD + BODY_PAD * 2 + n.rows.reduce((h, r) => h + rowHeight(r), 0);
+type Box = { x: number; y: number; w: number; h: number };
 
-/** Everything a node feeds and everything it rests on (or just its neighbours). */
-function related(edges: EdgeSpec[], id: string, transitive: boolean): Set<string> {
+/** Columns left to right; `sequence` says which columns are stacked first and which follow their neighbours. */
+function layout(nodes: BoardNode[], wires: Wire[], sequence: number[], gapX: number, gapY: number) {
+  const owner = new Map<string, string>();
+  for (const n of nodes) for (const r of n.rows) if ("socket" in r) owner.set(r.socket, n.id);
+  const neighbours = new Map<string, string[]>();
+  for (const w of wires) {
+    const a = owner.get(w.from), b = owner.get(w.to);
+    if (!a || !b) continue;
+    neighbours.set(a, [...(neighbours.get(a) ?? []), b]);
+    neighbours.set(b, [...(neighbours.get(b) ?? []), a]);
+  }
+  const columns = [...new Set(nodes.map((n) => n.column))].sort((a, b) => a - b);
+  const xs = new Map<number, number>();
+  let x = 0;
+  for (const c of columns) {
+    xs.set(c, x);
+    x += Math.max(...nodes.filter((n) => n.column === c).map((n) => n.width)) + gapX;
+  }
+  const pos = new Map<string, Box>();
+  for (const c of sequence.filter((c) => columns.includes(c))) {
+    const members = nodes.filter((n) => n.column === c);
+    // Follow the neighbours already placed (barycentre); the first column keeps its given order.
+    const centre = (n: BoardNode) => {
+      const ys = (neighbours.get(n.id) ?? []).map((id) => pos.get(id)).filter((b): b is Box => !!b).map((b) => b.y + b.h / 2);
+      return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : null;
+    };
+    const placedAny = members.some((n) => centre(n) !== null);
+    const ordered = placedAny ? [...members].sort((a, b) => (centre(a) ?? 0) - (centre(b) ?? 0)) : members;
+    let bottom = -Infinity;
+    for (const n of ordered) {
+      const h = nodeHeight(n);
+      const want = placedAny ? (centre(n) ?? 0) - h / 2 : bottom === -Infinity ? 0 : bottom + gapY;
+      const y = bottom === -Infinity ? want : Math.max(want, bottom + gapY);
+      pos.set(n.id, { x: xs.get(c)!, y, w: n.width, h });
+      bottom = y + h;
+    }
+  }
+  const boxes = [...pos.values()];
+  const bounds = { minX: Math.min(...boxes.map((b) => b.x)), minY: Math.min(...boxes.map((b) => b.y)),
+                   maxX: Math.max(...boxes.map((b) => b.x + b.w)), maxY: Math.max(...boxes.map((b) => b.y + b.h)) };
+  return { pos, owner, bounds };
+}
+
+/** Everything a node feeds and everything it rests on (or only its neighbours). */
+function related(wires: Wire[], owner: Map<string, string>, id: string, transitive: boolean): Set<string> {
   const out = new Set([id]);
   for (const dir of ["down", "up"] as const) {
     const queue = [id];
     const seen = new Set([id]);
     while (queue.length) {
       const cur = queue.shift()!;
-      for (const e of edges) {
-        const next = dir === "down" ? (e.from === cur ? e.to : null) : (e.to === cur ? e.from : null);
+      for (const w of wires) {
+        const a = owner.get(w.from), b = owner.get(w.to);
+        const next = dir === "down" ? (a === cur ? b : undefined) : (b === cur ? a : undefined);
         if (next && !seen.has(next)) {
           seen.add(next);
           out.add(next);
@@ -62,154 +114,196 @@ function related(edges: EdgeSpec[], id: string, transitive: boolean): Set<string
   return out;
 }
 
-/* ---------------------------------------------------------------- layout */
-const HEAD = 40;
-const PAD = 20;
+/* ----------------------------------------------------------------- board */
+type View = { x: number; y: number; k: number };
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-const MIN_GAP = 48;
-
-function place(spec: Spec, width: number) {
-  const nodeH = spec.nodeH ?? 58, nodeGap = spec.gap ?? 14;
-  const lanes = spec.columns.reduce((n, c) => n + (c.lane ?? 0), 0);
-  const gaps = Math.max(1, spec.columns.length - 1);
-  const natural = spec.columns.reduce((n, c) => n + c.width, 0);
-  // Narrow screens: shrink the nodes (to 78%) before scrolling sideways.
-  const scale = Math.min(1, Math.max(0.78, (width - 2 * PAD - lanes - gaps * MIN_GAP) / natural));
-  const columns = spec.columns.map((c) => ({ ...c, width: Math.round(c.width * scale) }));
-  const total = columns.reduce((n, c) => n + c.width, 0) + lanes;
-  const gap = Math.max(MIN_GAP, (width - 2 * PAD - total) / gaps);
-  const heightOf = (n: number) => n * nodeH + Math.max(0, n - 1) * nodeGap;
-  const tallest = Math.max(nodeH, ...spec.columns.map((c) => heightOf(c.nodes.length)));
-  const pos = new Map<string, { x: number; y: number; w: number; column: number }>();
-  const heads: { x: number; w: number; title: string; count: number }[] = [];
-  let x = PAD;
-  columns.forEach((c, column) => {
-    if (column > 0) x += c.lane ?? 0;
-    let y = HEAD + (tallest - heightOf(c.nodes.length)) / 2;
-    for (const n of c.nodes) {
-      pos.set(n.id, { x, y, w: c.width, column });
-      y += nodeH + nodeGap;
-    }
-    heads.push({ x, w: c.width, title: c.title, count: c.nodes.length });
-    x += c.width + gap;
-  });
-  return { pos, heads, nodeH, width: Math.max(width, x - gap + PAD), height: HEAD + tallest + PAD };
-}
-
-/* ---------------------------------------------------------------- canvas */
-function GraphCanvas({ spec, selected, onSelect }: { spec: Spec; selected: string | null; onSelect: (id: string) => void }) {
-  const wrap = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(1000);
+function Board({ nodes, wires, sequence, gapX, gapY = 16, transitive, calm, selected, onSelect, onOpen, toolbar, inspector }: {
+  nodes: BoardNode[]; wires: Wire[]; sequence: number[]; gapX: number; gapY?: number; transitive: boolean; calm?: boolean;
+  selected: string | null; onSelect: (id: string | null) => void; onOpen?: (id: string) => void;
+  toolbar: ReactNode; inspector: ReactNode;
+}) {
+  const board = useRef<HTMLDivElement>(null);
+  const { pos, owner, bounds } = useMemo(() => layout(nodes, wires, sequence, gapX, gapY), [nodes, wires, sequence, gapX, gapY]);
+  const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
+  const [moved, setMoved] = useState<Record<string, { dx: number; dy: number }>>({});
   const [hover, setHover] = useState<string | null>(null);
-  useEffect(() => {
-    const el = wrap.current;
+  const drag = useRef<{ kind: "pan" | "node"; id?: string; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
+
+  const fit = useCallback(() => {
+    const el = board.current;
     if (!el) return;
-    const ro = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
-    ro.observe(el);
-    return () => ro.disconnect();
+    const W = el.clientWidth, H = el.clientHeight;
+    const padL = 40, padR = 40, padT = 72, padB = 64;
+    const bw = bounds.maxX - bounds.minX, bh = bounds.maxY - bounds.minY;
+    // Start readable: below 70% the text is too small, so a large graph overflows and is panned instead.
+    const k = clamp(Math.min((W - padL - padR) / bw, (H - padT - padB) / bh), 0.7, 1.05);
+    setView({ k, x: padL + Math.max(0, (W - padL - padR - bw * k) / 2) - bounds.minX * k,
+              y: padT + Math.max(0, (H - padT - padB - bh * k) / 2) - bounds.minY * k });
+  }, [bounds]);
+  useLayoutEffect(() => { setMoved({}); fit(); }, [fit]);
+
+  // Scroll zooms around the pointer, as in a node editor.
+  useEffect(() => {
+    const el = board.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      const px = e.clientX - r.left, py = e.clientY - r.top;
+      setView((v) => {
+        const k = clamp(v.k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), 0.3, 2.2);
+        return { k, x: px - (px - v.x) * (k / v.k), y: py - (py - v.y) * (k / v.k) };
+      });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
-  const { pos, heads, nodeH: NODE_H, width: W, height: H } = useMemo(() => place(spec, width), [spec, width]);
+  const zoomBy = (f: number) => {
+    const el = board.current;
+    if (!el) return;
+    const px = el.clientWidth / 2, py = el.clientHeight / 2;
+    setView((v) => {
+      const k = clamp(v.k * f, 0.3, 2.2);
+      return { k, x: px - (px - v.x) * (k / v.k), y: py - (py - v.y) * (k / v.k) };
+    });
+  };
+
+  const down = (e: PointerEvent<HTMLDivElement>, id?: string) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const m = id ? moved[id] ?? { dx: 0, dy: 0 } : null;
+    drag.current = id ? { kind: "node", id, sx: e.clientX, sy: e.clientY, ox: m!.dx, oy: m!.dy, moved: false }
+                      : { kind: "pan", sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y, moved: false };
+    board.current?.setPointerCapture(e.pointerId);
+  };
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+    if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+    if (!d.moved) return;
+    if (d.kind === "pan") setView((v) => ({ ...v, x: d.ox + dx, y: d.oy + dy }));
+    else setMoved((all) => ({ ...all, [d.id!]: { dx: d.ox + dx / view.k, dy: d.oy + dy / view.k } }));
+  };
+  const up = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d || d.moved) return;
+    if (d.kind === "pan") onSelect(null);
+    else onSelect(d.id === selected ? null : d.id!);
+  };
+
+  const box = useCallback((id: string) => {
+    const b = pos.get(id)!;
+    const m = moved[id];
+    return m ? { ...b, x: b.x + m.dx, y: b.y + m.dy } : b;
+  }, [pos, moved]);
+  const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const socketY = (n: BoardNode, socket: string) => {
+    let y = HEAD + BODY_PAD;
+    for (const r of n.rows) {
+      if ("socket" in r && r.socket === socket) return y + ROW / 2;
+      y += rowHeight(r);
+    }
+    return HEAD / 2;
+  };
+
+  // Several wires into one input spread along it, ordered by where they come from (a multi-input socket).
+  const fan = useMemo(() => {
+    const groups = new Map<string, Wire[]>();
+    for (const w of wires) groups.set(w.to, [...(groups.get(w.to) ?? []), w]);
+    const offsets = new Map<Wire, number>();
+    const sizes = new Map<string, number>();
+    for (const [socket, list] of groups) {
+      const fromY = (w: Wire) => {
+        const o = owner.get(w.from);
+        return o ? box(o).y + socketY(byId.get(o)!, w.from) : 0;
+      };
+      list.sort((a, b) => fromY(a) - fromY(b));
+      list.forEach((w, i) => offsets.set(w, (i - (list.length - 1) / 2) * 6));
+      sizes.set(socket, list.length);
+    }
+    return { offsets, sizes };
+  }, [wires, owner, box, byId]);
+
   const active = hover ?? selected;
-  const lit = useMemo(() => (active ? related(spec.edges, active, spec.transitive) : null), [active, spec]);
-
-  // Spread the edges that meet a node along its side, in the order of their other ends.
-  const ports = useMemo(() => {
-    const map = new Map<string, number>();
-    const side = (key: "from" | "to") => {
-      const groups = new Map<string, EdgeSpec[]>();
-      for (const e of spec.edges) if (!e.arc) groups.set(e[key], [...(groups.get(e[key]) ?? []), e]);
-      for (const [, list] of groups) {
-        const other = key === "from" ? "to" : "from";
-        list.sort((a, b) => (pos.get(a[other])?.y ?? 0) - (pos.get(b[other])?.y ?? 0));
-        const step = Math.min(9, (NODE_H - 22) / Math.max(1, list.length - 1));
-        list.forEach((e, i) => map.set(`${key}:${e.from}>${e.to}`, (i - (list.length - 1) / 2) * step));
-      }
-    };
-    side("from");
-    side("to");
-    return map;
-  }, [spec, pos, NODE_H]);
-
-  const arcLevels = useMemo(() => {
-    const arcs = spec.edges.filter((e) => e.arc).sort((a, b) =>
-      Math.abs((pos.get(a.from)?.y ?? 0) - (pos.get(a.to)?.y ?? 0)) - Math.abs((pos.get(b.from)?.y ?? 0) - (pos.get(b.to)?.y ?? 0)));
-    return new Map(arcs.map((e, i) => [`${e.from}>${e.to}`, i]));
-  }, [spec, pos]);
+  const lit = useMemo(() => (active ? related(wires, owner, active, transitive) : null), [active, wires, owner, transitive]);
+  const tones = [...new Set(wires.map((w) => w.tone))];
 
   return (
-    <div ref={wrap} className="graph-wrap">
-      <div className={`graph${lit ? " tracing" : ""}${spec.calm ? " calm" : ""}`} style={{ width: W, height: H }}>
-        {heads.map((h) => (
-          <div key={h.title} className="graph-head" style={{ left: h.x, width: h.w }}>
-            {h.title}<span>{h.count}</span>
-          </div>
-        ))}
-        <svg width={W} height={H} className="graph-edges" aria-hidden="true">
-          <defs>
-            <marker id="mm-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M0,0.5 L7.5,4 L0,7.5 Z" style={{ fill: "var(--text-3)" }} />
-            </marker>
-          </defs>
-          {spec.edges.map((e) => {
-            const a = pos.get(e.from), b = pos.get(e.to);
+    <div ref={board} className={`board${lit ? " tracing" : ""}${calm ? " calm" : ""}`}
+         style={{ backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${22 * view.k}px ${22 * view.k}px` }}
+         onPointerDown={(e) => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => (drag.current = null)}>
+      <div className="world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
+        <svg className="wires" width="1" height="1" aria-hidden="true">
+          {wires.map((w, i) => {
+            const a = owner.get(w.from), b = owner.get(w.to);
             if (!a || !b) return null;
-            const on = !!lit && lit.has(e.from) && lit.has(e.to);
-            const cls = `edge ${e.tone}${on ? " on" : ""}`;
-            if (e.arc) {
-              const up = b.y < a.y;
-              const ay = a.y + (up ? 16 : NODE_H - 16), by = b.y + (up ? NODE_H - 16 : 16);
-              const bulge = 30 + 14 * (arcLevels.get(`${e.from}>${e.to}`) ?? 0);
-              const lx = a.x - bulge * 0.75, ly = (ay + by) / 2;
-              return (
-                <g key={`${e.from}>${e.to}`} className={cls}>
-                  <path d={`M${a.x},${ay} C${a.x - bulge},${ay} ${b.x - bulge},${by} ${b.x - 2},${by}`} markerEnd="url(#mm-arrow)" />
-                  {e.label && (
-                    <g transform={`translate(${lx}, ${ly})`} className="edge-label">
-                      <rect x={-e.label.length * 3.4 - 8} y={-9} width={e.label.length * 6.8 + 16} height={18} rx={9} />
-                      <text textAnchor="middle" y={4}>{e.label}</text>
-                    </g>
-                  )}
-                </g>
-              );
-            }
-            const sx = a.x + a.w, sy = a.y + NODE_H / 2 + (ports.get(`from:${e.from}>${e.to}`) ?? 0);
-            const tx = b.x, ty = b.y + NODE_H / 2 + (ports.get(`to:${e.from}>${e.to}`) ?? 0);
-            const dx = Math.max(28, (tx - sx) / 2);
+            const A = box(a), B = box(b);
+            const x1 = A.x + A.w, y1 = A.y + socketY(byId.get(a)!, w.from);
+            const x2 = B.x, y2 = B.y + socketY(byId.get(b)!, w.to) + (fan.offsets.get(w) ?? 0);
+            const dx = Math.max(50, Math.abs(x2 - x1) * 0.5);
+            const on = !!lit && lit.has(a) && lit.has(b);
             return (
-              <path key={`${e.from}>${e.to}`} className={cls} style={{ strokeWidth: (e.width ?? 1.5) + (on ? 0.75 : 0) }}
-                    d={`M${sx},${sy} C${sx + dx},${sy} ${tx - dx},${ty} ${tx},${ty}`} />
+              <path key={i} className={`wire ${w.tone}${on ? " on" : ""}`} style={{ strokeWidth: w.width ?? 2.25 }}
+                    d={`M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`} />
             );
           })}
         </svg>
-        {spec.columns.flatMap((c) => c.nodes).map((n) => {
-          const p = pos.get(n.id)!;
-          const on = !lit || lit.has(n.id);
+        {nodes.map((n) => {
+          const b = box(n.id);
+          const dim = !!lit && !lit.has(n.id);
+          const onKey = (e: KeyboardEvent) => {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(n.id === selected ? null : n.id); }
+            if (e.key === "o" && onOpen) onOpen(n.id);
+          };
           return (
-            <button key={n.id} className={`gnode${on ? "" : " dim"}${selected === n.id ? " selected" : ""}`}
-                    style={{ left: p.x, top: p.y, width: p.w, height: NODE_H }} aria-label={n.label} aria-pressed={selected === n.id}
-                    onMouseEnter={() => setHover(n.id)} onMouseLeave={() => setHover(null)}
-                    onFocus={() => setHover(n.id)} onBlur={() => setHover(null)} onClick={() => onSelect(n.id)}>
-              {n.content}
-            </button>
+            <div key={n.id} className={`node ${n.type}${dim ? " dim" : ""}${selected === n.id ? " selected" : ""}`}
+                 style={{ left: b.x, top: b.y, width: n.width }} tabIndex={0} role="button" aria-label={n.label} aria-pressed={selected === n.id}
+                 onPointerDown={(e) => down(e, n.id)} onMouseEnter={() => setHover(n.id)} onMouseLeave={() => setHover(null)}
+                 onFocus={() => setHover(n.id)} onBlur={() => setHover(null)} onKeyDown={onKey}
+                 onDoubleClick={() => onOpen?.(n.id)}>
+              <div className="node-head">
+                <span className="node-kind">{TYPE_LABEL[n.type]}</span>
+                <span className="node-title">{n.title}</span>
+                {n.aside}
+              </div>
+              <div className="node-body">
+                {n.rows.map((r, i) => {
+                  if (!("socket" in r)) return <div key={i} className={`node-${r.kind}`}>{r.content}</div>;
+                  {
+                    const many = r.kind === "in" ? fan.sizes.get(r.socket) ?? 1 : 1;
+                    const h = 11 + (many - 1) * 6;
+                    return (
+                      <div key={i} className={`node-row ${r.kind}`}>
+                        <span className="socket" style={{ background: TONE_COLOR[r.tone], height: h, marginTop: -h / 2 }} />
+                        <span className="node-row-label">{r.label}</span>
+                      </div>
+                    );
+                  }
+                })}
+              </div>
+            </div>
           );
         })}
       </div>
-    </div>
-  );
-}
 
-const LEGEND: [EdgeTone, string][] = [
-  ["support", "Supports"], ["dispute", "Disputes"], ["attention", "Needs context"], ["plan", "Plan"],
-  ["other", "Rejected or corrected"], ["derive", "Derived"], ["link", "Copies, amends, withdraws"],
-];
-
-function Legend({ tones }: { tones: EdgeTone[] }) {
-  const words = Object.fromEntries(LEGEND) as Record<EdgeTone, string>;
-  const shown = LEGEND.map(([t]) => t).filter((t) => tones.includes(t));
-  return (
-    <div className="graph-legend">
-      {shown.map((t) => <span key={t}><svg width="22" height="8"><path d="M1,4 L21,4" className={`edge ${t}`} /></svg>{words[t]}</span>)}
+      <div className="board-float top-left" onPointerDown={(e) => e.stopPropagation()}>{toolbar}</div>
+      {inspector && <div className="board-float top-right" onPointerDown={(e) => e.stopPropagation()}>{inspector}</div>}
+      <div className="board-float bottom-left zoom" onPointerDown={(e) => e.stopPropagation()}>
+        <Tip content="Zoom out"><button onClick={() => zoomBy(1 / 1.2)} aria-label="Zoom out"><Minus size={15} /></button></Tip>
+        <Tip content="Actual size"><button className="pct num" onClick={() => setView((v) => ({ ...v, k: 1 }))}>{Math.round(view.k * 100)}%</button></Tip>
+        <Tip content="Zoom in"><button onClick={() => zoomBy(1.2)} aria-label="Zoom in"><Plus size={15} /></button></Tip>
+        <span className="zoom-sep" />
+        <Tip content="Fit to view"><button onClick={() => { setMoved({}); fit(); }} aria-label="Fit to view"><Maximize2 size={14} /></button></Tip>
+      </div>
+      <div className="board-float bottom-right legend-card" onPointerDown={(e) => e.stopPropagation()}>
+        {LEGEND.filter(([t]) => tones.includes(t)).map(([t, label]) => (
+          <span key={t}><svg width="20" height="8"><path d="M1,4 L19,4" className={`wire ${t}`} /></svg>{label}</span>
+        ))}
+      </div>
     </div>
   );
 }
@@ -238,122 +332,111 @@ export function GraphPage() {
   }, [memory, subject, version]);
 
   if (!catalog) return <Loading />;
-  const subjects = catalog.subjects;
-
-  return (
-    <>
-      <div className="toolbar">
-        <div className="crumbs">
-          <button className={`crumb${subject ? "" : " current"}`} onClick={() => openGraph(null)}><Network size={15} /> Whole memory</button>
-          <span className="crumb-sep">/</span>
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild>
-              <button className={`crumb${subject ? " current" : " placeholder"}`}>{subject ?? "Choose a subject"}<ChevronDown size={14} /></button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Portal>
-              <DropdownMenu.Content className="menu" align="start" sideOffset={6}>
-                {subjects.map((s) => (
-                  <DropdownMenu.Item key={s.entity} className="menu-item" onSelect={() => openGraph(s.entity)}>{s.name}</DropdownMenu.Item>
-                ))}
-              </DropdownMenu.Content>
-            </DropdownMenu.Portal>
-          </DropdownMenu.Root>
-        </div>
-        <div className="grow" />
-        <span className="faint small">{subject ? "Hover to trace a chain · click for details" : "Click a subject to see its lineage"}</span>
-      </div>
-
-      {error && <div className="card"><Empty icon={<Network size={18} />} title="Can't draw this graph">{error}</Empty></div>}
-      {!error && !subject && (graph ? <WholeMemory graph={graph} catalog={catalog} selected={selected} onSelect={setSelected} />
-                                    : <div className="card skeleton" style={{ height: 520 }} />)}
-      {!error && subject && (lineage ? <SubjectLineage lineage={lineage} catalog={catalog} selected={selected} onSelect={setSelected} />
-                                      : <div className="card skeleton" style={{ height: 420 }} />)}
-    </>
+  const toolbar = (
+    <div className="crumbs">
+      <button className={`crumb${subject ? "" : " current"}`} onClick={() => openGraph(null)}><Network size={15} /> Whole memory</button>
+      <span className="crumb-sep">/</span>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <button className={`crumb${subject ? " current" : " placeholder"}`}>{subject ?? "Open a subject"}<ChevronDown size={14} /></button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content className="menu" align="start" sideOffset={6}>
+            {catalog.subjects.map((s) => (
+              <DropdownMenu.Item key={s.entity} className="menu-item" onSelect={() => openGraph(s.entity)}>{s.name}</DropdownMenu.Item>
+            ))}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
+    </div>
   );
+
+  if (error) return <div className="board board-empty"><div className="board-float top-left">{toolbar}</div><p>{error}</p></div>;
+  if (subject) return lineage ? <SubjectBoard lineage={lineage} catalog={catalog} selected={selected} onSelect={setSelected} toolbar={toolbar} />
+                              : <div className="board skeleton" />;
+  return graph ? <MemoryBoard graph={graph} catalog={catalog} selected={selected} onSelect={setSelected} toolbar={toolbar} />
+               : <div className="board skeleton" />;
 }
 
 /* ---------------------------------------------------------- whole memory */
-function WholeMemory({ graph, catalog, selected, onSelect }: { graph: MemoryGraph; catalog: Catalog; selected: string | null; onSelect: (id: string | null) => void }) {
+function MemoryBoard({ graph, catalog, selected, onSelect, toolbar }: {
+  graph: MemoryGraph; catalog: Catalog; selected: string | null; onSelect: (id: string | null) => void; toolbar: ReactNode;
+}) {
   const { openGraph } = useMesh();
-  const spec = useMemo<Spec>(() => {
+  const { nodes, wires } = useMemo(() => {
+    const bySubject = new Map(catalog.subjects.map((s) => [s.entity, s]));
     const sources = [...graph.sources].sort((a, b) => b.authority - a.authority);
-    const rank = new Map(sources.map((s, i) => [s.id, i]));
-    // Subjects sit next to the sources that talk about them, which keeps edges from crossing.
-    const centre = (entity: string) => {
-      const links = graph.links.filter((l) => l.entity === entity);
-      const weight = links.reduce((n, l) => n + l.claims, 0);
-      return links.reduce((n, l) => n + (rank.get(l.source) ?? 0) * l.claims, 0) / Math.max(1, weight);
-    };
-    const subjects = [...graph.subjects].sort((a, b) => centre(a.entity) - centre(b.entity) || a.name.localeCompare(b.name));
-    const byEntity = new Map(catalog.subjects.map((s) => [s.entity, s]));
-    return {
-      transitive: false,
-      calm: true,
-      nodeH: 52,
-      gap: 10,
-      columns: [
-        { title: "Sources", width: 210, nodes: sources.map((s) => ({
-          id: `src:${s.id}`, label: `${s.name}, ${kindLabel(s.kind)}, weight ${s.authority}`,
-          content: <Row icon={<SourceIcon kind={s.kind} size={14} />} title={s.name} sub={`weight ${s.authority}`} />,
-        })) },
-        { title: "Subjects", width: 264, nodes: subjects.map((s) => {
-          const facts = byEntity.get(s.entity)?.facts ?? [];
-          const values = facts.filter((f) => !f.derived && !f.member);
-          const flagged = facts.some((f) => f.derived && f.value === true);
-          const disputed = facts.some((f) => f.status === "disputed");
-          return {
-            id: `sub:${s.entity}`, label: `${s.name}: open its lineage`,
-            content: (
-              <Row title={<span className="row" style={{ gap: 6 }}>{s.name}
-                {disputed && <TriangleAlert size={13} color="var(--bad)" />}{flagged && <Flag size={13} color="var(--warn)" />}</span>}
-                   sub={values.map((f) => `${value(f.status === "disputed" ? f.alternatives.join(" / ") : f.value)} ${ctx(f.context)}`).join(" · ") || `${facts.length} facts`}
-                   end={<ArrowUpRight size={14} color="var(--text-3)" />} />
-            ),
-          };
-        }) },
-      ],
-      edges: graph.links.map((l) => ({
-        from: `src:${l.source}`, to: `sub:${l.entity}`, tone: linkTone(l.statuses), width: 1.5 + Math.min(4, l.claims - 1) * 1.25,
-      })),
-    };
-  }, [graph, catalog]);
+    const nodes: BoardNode[] = [
+      ...sources.map((s): BoardNode => {
+        const claims = graph.links.filter((l) => l.source === s.id).reduce((n, l) => n + l.claims, 0);
+        return {
+          id: `src:${s.id}`, type: "source", column: 0, width: 214, label: `${s.name}, weight ${s.authority}`,
+          title: <><SourceIcon kind={s.kind} size={14} />{s.name}</>,
+          rows: [
+            { kind: "line", content: <span className="muted">{kindLabel(s.kind)} · weight {s.authority}</span> },
+            { kind: "out", socket: `src:${s.id}>`, tone: "said", label: <>{claims} claim{claims === 1 ? "" : "s"}</> },
+          ],
+        };
+      }),
+      ...graph.subjects.map((s): BoardNode => {
+        const facts = bySubject.get(s.entity)?.facts ?? [];
+        const main = facts.filter((f) => !f.derived && !f.member);
+        const flagged = facts.filter((f) => f.derived && f.value === true);
+        const claims = graph.links.filter((l) => l.entity === s.entity).reduce((n, l) => n + l.claims, 0);
+        return {
+          id: `sub:${s.entity}`, type: "subject", column: 1, width: 236, label: `${s.name}: press O to open its lineage`,
+          title: <>{s.name}{flagged.length > 0 && <Tip content={flagged.map((f) => attr(f.attribute)).join(", ")}><span className="node-flag"><Flag size={12} /></span></Tip>}
+                   {main.some((f) => f.status === "disputed") && <span className="node-flag bad"><TriangleAlert size={12} /></span>}</>,
+          aside: (
+            <Tip content="Open its lineage">
+              <button className="node-open" onPointerDown={(e) => e.stopPropagation()} onClick={() => openGraph(s.entity)} aria-label={`Open the lineage of ${s.name}`}>
+                <ArrowUpRight size={14} />
+              </button>
+            </Tip>
+          ),
+          rows: [
+            { kind: "in", socket: `>sub:${s.entity}`, tone: "said",
+              label: <span className="kv"><span>{claims} claim{claims === 1 ? "" : "s"}</span>
+                <b>{main.map((f) => `${f.status === "disputed" ? f.alternatives.map(value).join("/") : value(f.value)}${Object.keys(f.context).length ? ` ${ctx(f.context)}` : ""}`).join(" · ")}</b></span> },
+          ],
+        };
+      }),
+    ];
+    const wires: Wire[] = graph.links.map((l) => ({
+      from: `src:${l.source}>`, to: `>sub:${l.entity}`, tone: linkTone(l.statuses), width: 1.5 + Math.min(4, l.claims - 1) * 0.9,
+    }));
+    return { nodes, wires };
+  }, [graph, catalog, openGraph]);
 
-  const select = (id: string) => {
-    if (id.startsWith("sub:")) openGraph(id.slice(4));
-    else onSelect(selected === id ? null : id);
-  };
-  const source = selected ? graph.sources.find((s) => `src:${s.id}` === selected) : null;
-  const tones = [...new Set(spec.edges.map((e) => e.tone))];
+  const source = selected?.startsWith("src:") ? graph.sources.find((s) => `src:${s.id}` === selected) : null;
+  const subj = selected?.startsWith("sub:") ? graph.subjects.find((s) => `sub:${s.entity}` === selected) : null;
+  const statuses = (keep: (l: MemoryGraph["links"][number]) => boolean) => graph.links.filter(keep).reduce<Record<string, number>>((acc, l) => {
+    for (const [s, n] of Object.entries(l.statuses)) acc[s] = (acc[s] ?? 0) + n;
+    return acc;
+  }, {});
 
-  return (
-    <div className="card">
-      <div className="card-head">
-        <h2>Who says what about whom</h2>
-        <span className="sub">{graph.links.reduce((n, l) => n + l.claims, 0)} claims</span>
-        <div className="grow" />
-        <Legend tones={tones} />
-      </div>
-      <GraphCanvas spec={spec} selected={selected} onSelect={select} />
-      {source && (
-        <div className="graph-details">
-          <SourceIcon kind={source.kind} size={15} />
-          <div className="grow">
-            <div style={{ fontWeight: 600 }}>{source.name} <span className="faint small">· {kindLabel(source.kind)} · weight {source.authority}</span></div>
-            <div className="row" style={{ flexWrap: "wrap", gap: 6, marginTop: 6 }}>
-              {Object.entries(graph.links.filter((l) => l.source === source.id).reduce<Record<string, number>>((acc, l) => {
-                for (const [s, n] of Object.entries(l.statuses)) acc[s] = (acc[s] ?? 0) + n;
-                return acc;
-              }, {})).map(([s, n]) => <Badge key={s} tone={STATUS[s]?.tone ?? "mute"}>{STATUS[s]?.label ?? s} {n}</Badge>)}
-              <span className="muted small">about {graph.links.filter((l) => l.source === source.id).length} subjects</span>
-            </div>
-          </div>
+  const inspector = (source || subj) && (
+    <Inspector onClose={() => onSelect(null)} title={source ? source.name : subj!.name}
+               sub={source ? `${kindLabel(source.kind)} · weight ${source.authority}` : "Subject"}>
+      {(source || subj) && (
+        <div className="badges">
+          {Object.entries(statuses((l) => (source ? l.source === source.id : l.entity === subj!.entity))).map(([s, n]) => (
+            <Badge key={s} tone={STATUS[s]?.tone ?? "mute"}>{STATUS[s]?.label ?? s} · {n}</Badge>
+          ))}
         </div>
       )}
-    </div>
+      {source && <p className="muted small">About {graph.links.filter((l) => l.source === source.id).map((l) => l.entity).join(", ")}.</p>}
+      {subj && <Button variant="primary" size="sm" onClick={() => openGraph(subj.entity)}>Open lineage <ArrowUpRight size={14} /></Button>}
+    </Inspector>
   );
+
+  return <Board nodes={nodes} wires={wires} sequence={[0, 1]} gapX={280} gapY={12} transitive={false} calm selected={selected} onSelect={onSelect}
+                onOpen={(id) => { if (id.startsWith("sub:")) openGraph(id.slice(4)); }} toolbar={toolbar} inspector={inspector} />;
 }
 
 /* ------------------------------------------------------------ one subject */
+const LINK_WORD: Record<string, [string, string]> = { quotes: ["copies", "copied by"], amends: ["amends", "amended by"], retracts: ["withdraws", "withdrawn by"] };
+
 function factLabel(f: LineageFact) {
   return `${attr(f.attribute)}${f.member ? ` ${f.member}` : ""}`;
 }
@@ -364,131 +447,151 @@ function factValue(f: LineageFact, many: boolean) {
   return value(f.value);
 }
 
-function SubjectLineage({ lineage, catalog, selected, onSelect }: { lineage: Lineage; catalog: Catalog; selected: string | null; onSelect: (id: string | null) => void }) {
+function SubjectBoard({ lineage, catalog, selected, onSelect, toolbar }: {
+  lineage: Lineage; catalog: Catalog; selected: string | null; onSelect: (id: string | null) => void; toolbar: ReactNode;
+}) {
   const { openFact } = useMesh();
   const many = useMemo(() => new Set(catalog.attributes.filter((a) => a.cardinality === "many").map((a) => a.name)), [catalog]);
 
-  const spec = useMemo<Spec>(() => {
-    const evidence = [...lineage.observations].sort((a, b) => a.recorded_at.localeCompare(b.recorded_at) || a.id.localeCompare(b.id));
-    const row = new Map(evidence.map((o, i) => [o.id, i]));
+  const { nodes, wires, sequence } = useMemo(() => {
+    const links = lineage.edges.filter((e) => LINK_WORD[e.kind]);
     const states = lineage.edges.filter((e) => e.kind === "states");
-    const said = lineage.edges.filter((e) => e.kind === "said");
-    const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
-    const sources = [...lineage.sources].sort((a, b) =>
-      mean(said.filter((e) => e.from === a.id).map((e) => row.get(e.to) ?? 0)) - mean(said.filter((e) => e.from === b.id).map((e) => row.get(e.to) ?? 0))
-      || b.authority - a.authority);
-    const facts = [...lineage.facts].sort((a, b) =>
-      mean(states.filter((e) => e.to === a.id).map((e) => row.get(e.from) ?? 0)) - mean(states.filter((e) => e.to === b.id).map((e) => row.get(e.from) ?? 0)));
-    const factRow = new Map(facts.map((f, i) => [f.id, i]));
     const derives = lineage.edges.filter((e) => e.kind === "derives");
-    const conclusions = [...lineage.conclusions].sort((a, b) =>
-      mean(derives.filter((e) => e.to === a.id).map((e) => factRow.get(e.from) ?? 0)) - mean(derives.filter((e) => e.to === b.id).map((e) => factRow.get(e.from) ?? 0))
-      || a.attribute.localeCompare(b.attribute));
-    const kindOf = new Map(lineage.sources.map((s) => [s.id.slice(4), s.kind]));
-    const claimed = (obsId: string) => states.filter((e) => e.from === obsId);
-
-    const factNode = (f: LineageFact, derived: boolean): NodeSpec => ({
-      id: f.id, label: `${factLabel(f)}: ${factValue(f, many.has(f.attribute))}`,
-      content: (
-        <Row icon={derived ? <CornerDownRight size={14} color="var(--text-3)" /> : undefined}
-             title={<span className="row" style={{ gap: 6, minWidth: 0 }}><span className="truncate">{factLabel(f)}</span>
-               {Object.keys(f.context).length > 0 && <span className="chip-ctx">{ctx(f.context)}</span>}</span>}
-             sub={<span className={`gnode-value${f.status === "disputed" ? " bad" : f.status === "unknown" ? " none" : ""}`}>{factValue(f, many.has(f.attribute))}</span>} />
-      ),
-    });
-
-    return {
-      transitive: true,
-      columns: [
-        { title: "Sources", width: 196, nodes: sources.map((s) => ({
-          id: s.id, label: `${s.name}, weight ${s.authority}`,
-          content: <Row icon={<SourceIcon kind={s.kind} size={14} />} title={s.name} sub={`weight ${s.authority}`} />,
-        })) },
-        { title: "Evidence", width: 248, lane: lineage.edges.some((e) => e.kind === "quotes" || e.kind === "amends" || e.kind === "retracts") ? 48 : 0,
-          nodes: evidence.map((o) => {
-          const claims = claimed(o.id);
-          const withdraws = lineage.edges.some((e) => e.from === o.id && e.kind === "retracts");
-          const shown = claims.length ? [...new Set(claims.map((c) => value(c.value)))].join(", ") : withdraws ? "withdraws" : "";
-          return {
-            id: o.id, label: `Evidence from ${short(o.recorded_at)}`,
-            content: <Row icon={<SourceIcon kind={kindOf.get(o.source)} size={14} />} title={stamp(o.recorded_at)}
-                          sub={<span className="truncate">{o.text ?? o.observation}</span>}
-                          end={shown ? <span className={`chip sm${claims.some((c) => c.status === "disputed") ? " bad" : ""}`}>{shown}</span> : undefined} />,
-          };
-        }) },
-        { title: "Facts", width: 208, nodes: facts.map((f) => factNode(f, false)) },
-        { title: "Conclusions", width: 208, nodes: conclusions.map((f) => factNode(f, true)) },
-      ].filter((c) => c.nodes.length > 0),
-      edges: lineage.edges.map((e) => {
-        if (e.kind === "states") return { from: e.from, to: e.to, tone: toneOfStatus(e.status ?? "") };
-        if (e.kind === "said") return { from: e.from, to: e.to, tone: "said" as EdgeTone, width: 1.25 };
-        if (e.kind === "derives") return { from: e.from, to: e.to, tone: "derive" as EdgeTone };
-        return { from: e.from, to: e.to, tone: "link" as EdgeTone, arc: true, width: 1.25, label: LINK_WORD[e.kind] };
-      }),
+    const sourceOf = new Map(lineage.sources.map((s) => [s.id.slice(4), s]));
+    const ids = new Set(lineage.observations.map((o) => o.id));
+    // Evidence that copies, amends or withdraws another sits one column to its right.
+    const depth = new Map<string, number>();
+    const depthOf = (id: string, seen = new Set<string>()): number => {
+      if (depth.has(id)) return depth.get(id)!;
+      const ref = links.find((l) => l.from === id && ids.has(l.to));
+      const d = ref && !seen.has(ref.to) ? depthOf(ref.to, new Set([...seen, id])) + 1 : 0;
+      depth.set(id, d);
+      return d;
     };
+    const evidence = [...lineage.observations].sort((a, b) => a.recorded_at.localeCompare(b.recorded_at) || a.id.localeCompare(b.id));
+    const maxDepth = Math.max(0, ...evidence.map((o) => depthOf(o.id)));
+    const factCol = 2 + maxDepth, conclusionCol = factCol + 1;
+
+    const nodes: BoardNode[] = [];
+    for (const s of lineage.sources) {
+      nodes.push({
+        id: s.id, type: "source", column: 0, width: 212, label: `${s.name}, weight ${s.authority}`,
+        title: <><SourceIcon kind={s.kind} size={14} />{s.name}</>,
+        rows: [
+          { kind: "line", content: <span className="muted">{kindLabel(s.kind)} · weight {s.authority}</span> },
+          { kind: "out", socket: `${s.id}>`, tone: "said", label: "said" },
+        ],
+      });
+    }
+    for (const o of evidence) {
+      const src = sourceOf.get(o.source);
+      const refs = links.filter((l) => l.from === o.id && ids.has(l.to));
+      const referencedBy = links.filter((l) => l.to === o.id && ids.has(l.from));
+      const rows: Row[] = [
+        { kind: "in", socket: `>${o.id}`, tone: "said", label: <>from {src?.name ?? o.source}</> },
+        ...refs.map((l): Row => ({ kind: "in", socket: `>${o.id}#${l.kind}`, tone: "link",
+                                   label: <>{LINK_WORD[l.kind][0]} {stamp(lineage.observations.find((x) => x.id === l.to)?.recorded_at)}</> })),
+        { kind: "text", content: o.text ?? o.observation },
+        ...states.filter((c) => c.from === o.id).map((c): Row => {
+          const f = lineage.facts.find((x) => x.id === c.to);
+          return { kind: "out", socket: `${o.id}>${c.claim}`, tone: toneOfStatus(c.status ?? ""),
+                   label: <><b>{value(c.value)}</b>{f && lineage.facts.length > 1 ? <span className="faint"> {factLabel(f)}</span> : null}<span className="faint"> · {STATUS[c.status ?? ""]?.label ?? c.status}</span></> };
+        }),
+        ...(referencedBy.length ? [{ kind: "out", socket: `${o.id}>ref`, tone: "link",
+                                     label: <>{[...new Set(referencedBy.map((l) => LINK_WORD[l.kind][1]))].join(", ")}</> } as Row] : []),
+      ];
+      nodes.push({
+        id: o.id, type: "evidence", column: 1 + depthOf(o.id), width: 236, label: `Evidence from ${src?.name ?? o.source}, ${when(o.recorded_at)}`,
+        title: stamp(o.recorded_at), aside: <span className="node-aside">{o.observation}</span>, rows,
+      });
+    }
+    const factNode = (f: LineageFact, type: "fact" | "conclusion"): BoardNode => {
+      const rule = derives.find((d) => d.to === f.id)?.rule;
+      const feeds = derives.some((d) => d.from === f.id);
+      const status = f.status === "accepted" ? "Accepted" : f.status === "disputed" ? "Disputed" : "No value now";
+      return {
+        id: f.id, type, column: type === "fact" ? factCol : conclusionCol, width: 244, label: `${factLabel(f)}: ${factValue(f, many.has(f.attribute))}`,
+        title: factLabel(f), aside: Object.keys(f.context).length ? <span className="node-aside">{ctx(f.context)}</span> : undefined,
+        rows: [
+          { kind: "in", socket: `>${f.id}`, tone: type === "fact" ? "support" : "derive", label: type === "fact" ? "evidence" : `premise · rule ${rule ?? ""}` },
+          { kind: "value", content: <><span className={`node-big${f.status === "disputed" ? " bad" : f.status === "unknown" ? " none" : ""}`}>{factValue(f, many.has(f.attribute))}</span><span className="node-status">{status}</span></> },
+          ...(feeds ? [{ kind: "out", socket: `${f.id}>`, tone: "derive", label: "derives" } as Row] : []),
+        ],
+      };
+    };
+    for (const f of lineage.facts) nodes.push(factNode(f, "fact"));
+    for (const f of lineage.conclusions) nodes.push(factNode(f, "conclusion"));
+
+    const wires: Wire[] = [];
+    for (const e of lineage.edges) {
+      if (e.kind === "said") wires.push({ from: `${e.from}>`, to: `>${e.to}`, tone: "said", width: 1.75 });
+      else if (e.kind === "states") wires.push({ from: `${e.from}>${e.claim}`, to: `>${e.to}`, tone: toneOfStatus(e.status ?? "") });
+      else if (e.kind === "derives") wires.push({ from: `${e.from}>`, to: `>${e.to}`, tone: "derive" });
+      else if (ids.has(e.to)) wires.push({ from: `${e.to}>ref`, to: `>${e.from}#${e.kind}`, tone: "link", width: 1.75 });
+    }
+    // Evidence columns are stacked first (oldest at the top); sources, facts and conclusions follow their wires.
+    const evidenceCols = Array.from({ length: maxDepth + 1 }, (_, i) => 1 + i);
+    return { nodes, wires, sequence: [...evidenceCols, 0, factCol, conclusionCol] };
   }, [lineage, many]);
 
-  const tones = [...new Set(spec.edges.map((e) => e.tone))].filter((t) => t !== "said");
+  const inspector = <LineageInspector lineage={lineage} id={selected} many={many} onClose={() => onSelect(null)}
+                                      onOpen={(f) => openFact({ entity: lineage.entity, attribute: f.attribute, context: f.context, ...(f.member ? { member: f.member } : {}) })} />;
+  return <Board nodes={nodes} wires={wires} sequence={sequence} gapX={80} transitive selected={selected} onSelect={onSelect}
+                toolbar={toolbar} inspector={inspector} />;
+}
+
+/* ------------------------------------------------------------- inspector */
+function Inspector({ title, sub, onClose, children }: { title: ReactNode; sub?: ReactNode; onClose?: () => void; children: ReactNode }) {
   return (
-    <div className="card">
-      <div className="card-head">
-        <h2>{lineage.entity}</h2>
-        <span className="sub">{lineage.observations.length} pieces of evidence from {lineage.sources.length} sources</span>
-        <div className="grow" />
-        <Legend tones={tones} />
+    <aside className="inspector">
+      <div className="inspector-head">
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="inspector-title truncate">{title}</div>
+          {sub && <div className="inspector-sub">{sub}</div>}
+        </div>
+        {onClose && <button className="icon-btn" onClick={onClose} aria-label="Clear selection"><X size={15} /></button>}
       </div>
-      <GraphCanvas spec={spec} selected={selected} onSelect={(id) => onSelect(selected === id ? null : id)} />
-      <Details lineage={lineage} id={selected} many={many}
-               onOpen={(f) => openFact({ entity: lineage.entity, attribute: f.attribute, context: f.context, ...(f.member ? { member: f.member } : {}) })} />
-    </div>
+      <div className="inspector-body">{children}</div>
+    </aside>
   );
 }
 
-function Details({ lineage, id, many, onOpen }: { lineage: Lineage; id: string | null; many: Set<string>; onOpen: (f: LineageFact) => void }) {
-  if (!id) return <div className="graph-details muted small">Select a source, a piece of evidence or a fact to see its details here.</div>;
-  const source = lineage.sources.find((s) => s.id === id);
-  const obs = lineage.observations.find((o) => o.id === id);
-  const fact = [...lineage.facts, ...lineage.conclusions].find((f) => f.id === id);
+function LineageInspector({ lineage, id, many, onOpen, onClose }: { lineage: Lineage; id: string | null; many: Set<string>; onOpen: (f: LineageFact) => void; onClose: () => void }) {
+  const source = id ? lineage.sources.find((s) => s.id === id) : null;
+  const obs = id ? lineage.observations.find((o) => o.id === id) : null;
+  const fact = id ? [...lineage.facts, ...lineage.conclusions].find((f) => f.id === id) : null;
   const nameOf = (obsId: string) => {
     const o = lineage.observations.find((x) => x.id === obsId);
     const s = o && lineage.sources.find((x) => x.id === `src:${o.source}`);
-    return o ? `${s?.name ?? o.source} · ${short(o.recorded_at)}` : obsId;
+    return o ? `${s?.name ?? o.source}, ${short(o.recorded_at)}` : obsId;
   };
 
   if (source) {
     const given = lineage.edges.filter((e) => e.kind === "said" && e.from === source.id).map((e) => e.to);
     return (
-      <div className="graph-details">
-        <SourceIcon kind={source.kind} size={15} />
-        <div className="grow">
-          <div style={{ fontWeight: 600 }}>{source.name} <span className="faint small">· {kindLabel(source.kind)} · weight {source.authority}</span></div>
-          <div className="muted small" style={{ marginTop: 4 }}>{given.length} piece{given.length === 1 ? "" : "s"} of evidence about {lineage.entity}: {given.map(nameOf).join(", ")}</div>
-        </div>
-      </div>
+      <Inspector title={source.name} sub={`${kindLabel(source.kind)} · weight ${source.authority}`} onClose={onClose}>
+        <div className="kv-list">{given.map((g) => <div key={g}><span>{nameOf(g)}</span></div>)}</div>
+      </Inspector>
     );
   }
   if (obs) {
-    const claims = lineage.edges.filter((e) => e.kind === "states" && e.from === obs.id);
-    const links = lineage.edges.filter((e) => e.kind === "quotes" || e.kind === "amends" || e.kind === "retracts");
-    const out = links.filter((e) => e.from === obs.id), inc = links.filter((e) => e.to === obs.id);
     const src = lineage.sources.find((s) => s.id === `src:${obs.source}`);
+    const claims = lineage.edges.filter((e) => e.kind === "states" && e.from === obs.id);
+    const out = lineage.edges.filter((e) => e.from === obs.id && LINK_WORD[e.kind]);
+    const inc = lineage.edges.filter((e) => e.to === obs.id && LINK_WORD[e.kind]);
     return (
-      <div className="graph-details">
-        <SourceIcon kind={src?.kind} size={15} />
-        <div className="grow" style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 600 }}>{src?.name ?? obs.source} <span className="faint small">· arrived {when(obs.recorded_at)} · {obs.observation}</span></div>
-          {obs.text && <div className="quote-block">“{obs.text}”</div>}
-          <div className="row" style={{ flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-            {claims.map((c) => {
-              const f = lineage.facts.find((x) => x.id === c.to);
-              const s = STATUS[c.status ?? ""] ?? { label: c.status ?? "", tone: "mute" as Tone };
-              return <span key={c.claim} className="row" style={{ gap: 6 }}><span className="chip static">{f ? factLabel(f) : ""}: {value(c.value)}</span><Badge tone={s.tone}>{s.label}</Badge></span>;
-            })}
-            {out.map((e) => <span key={`o${e.to}`} className="muted small">{LINK_WORD[e.kind]} {nameOf(e.to)}</span>)}
-            {inc.map((e) => <span key={`i${e.from}`} className="muted small">{LINK_WORD[e.kind] === "copies" ? "copied by" : LINK_WORD[e.kind] === "amends" ? "amended by" : "withdrawn by"} {nameOf(e.from)}</span>)}
-          </div>
+      <Inspector title={src?.name ?? obs.source} sub={<>arrived {when(obs.recorded_at)} · <span className="mono">{obs.observation}</span></>} onClose={onClose}>
+        {obs.text && <div className="quote-block">“{obs.text}”</div>}
+        <div className="kv-list">
+          {claims.map((c) => {
+            const f = lineage.facts.find((x) => x.id === c.to);
+            const s = STATUS[c.status ?? ""] ?? { label: c.status ?? "", tone: "mute" as Tone };
+            return <div key={c.claim}><span>{f ? factLabel(f) : "Claim"}: <b>{value(c.value)}</b></span><Badge tone={s.tone}>{s.label}</Badge></div>;
+          })}
+          {out.map((e) => <div key={`o${e.to}`}><span className="muted">{LINK_WORD[e.kind][0]} {nameOf(e.to)}</span></div>)}
+          {inc.map((e) => <div key={`i${e.from}`}><span className="muted">{LINK_WORD[e.kind][1]} {nameOf(e.from)}</span></div>)}
         </div>
-      </div>
+      </Inspector>
     );
   }
   if (fact) {
@@ -496,35 +599,15 @@ function Details({ lineage, id, many, onOpen }: { lineage: Lineage; id: string |
     const premise = lineage.edges.find((e) => e.kind === "derives" && e.to === fact.id);
     const evidence = lineage.edges.filter((e) => e.kind === "states" && e.to === fact.id).length;
     return (
-      <div className="graph-details">
-        <div className="grow">
-          <div className="row" style={{ gap: 10 }}>
-            <span style={{ fontWeight: 600 }}>{factLabel(fact)}</span>
-            {Object.keys(fact.context).length > 0 && <span className="chip-ctx">{ctx(fact.context)}</span>}
-            <span className={`gnode-value big${fact.status === "disputed" ? " bad" : fact.status === "unknown" ? " none" : ""}`}>{factValue(fact, many.has(fact.attribute))}</span>
-          </div>
-          <div className="muted small" style={{ marginTop: 4 }}>
-            {derived ? `Worked out by rule ${premise?.rule ?? ""} from ${attr(lineage.facts.find((f) => f.id === premise?.from)?.attribute ?? "")}.${fact.status === "unknown" ? " The rule gives no value for the current premise." : ""}`
-                     : `${evidence} piece${evidence === 1 ? "" : "s"} of evidence; status ${STATUS[fact.status]?.label.toLowerCase() ?? fact.status}.`}
-          </div>
-        </div>
-        <Button size="sm" variant="secondary" onClick={() => onOpen(fact)}>Open in Facts <ArrowUpRight size={14} /></Button>
-      </div>
+      <Inspector title={factLabel(fact)} sub={Object.keys(fact.context).length ? ctx(fact.context) : derived ? "Conclusion" : "Fact"} onClose={onClose}>
+        <div className={`inspector-value${fact.status === "disputed" ? " bad" : fact.status === "unknown" ? " none" : ""}`}>{factValue(fact, many.has(fact.attribute))}</div>
+        <p className="muted small">
+          {derived ? `Worked out by rule ${premise?.rule ?? ""} from ${attr(lineage.facts.find((f) => f.id === premise?.from)?.attribute ?? "")}.${fact.status === "unknown" ? " The rule gives no value for the current premise." : ""}`
+                   : `${evidence} piece${evidence === 1 ? "" : "s"} of evidence; ${STATUS[fact.status]?.label.toLowerCase() ?? fact.status}.`}
+        </p>
+        <Button size="sm" variant="primary" onClick={() => onOpen(fact)}>Open in Facts <ArrowUpRight size={14} /></Button>
+      </Inspector>
     );
   }
   return null;
-}
-
-/* ------------------------------------------------------------- node body */
-function Row({ icon, title, sub, end }: { icon?: ReactNode; title: ReactNode; sub?: ReactNode; end?: ReactNode }) {
-  return (
-    <span className="gnode-row">
-      {icon}
-      <span className="gnode-text">
-        <span className="gnode-title">{title}</span>
-        {sub !== undefined && <span className="gnode-sub">{sub}</span>}
-      </span>
-      {end}
-    </span>
-  );
 }

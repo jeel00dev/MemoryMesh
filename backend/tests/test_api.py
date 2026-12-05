@@ -93,6 +93,16 @@ def test_remember_decides_typed_facts_and_queues_text(client):
     assert item["status"] == "queued" and item["text"].startswith("cache-01")
 
 
+def test_activity_counts_evidence_and_decisions_per_day(client):
+    days = client.get(f"/v1/{MEMORY}/activity").json()["days"]
+    counts = client.get(f"/v1/{MEMORY}/catalog").json()["counts"]
+    assert [d["day"] for d in days] == sorted(d["day"] for d in days)
+    assert sum(d["evidence"] for d in days) == counts["observations"]
+    assert sum(sum(d["decisions"].values()) for d in days) == counts["decisions"]
+    assert days[0]["day"] == "2026-11-30" and days[0]["decisions"]["record"] >= 10
+    assert len(client.get(f"/v1/{MEMORY}/activity", params={"days": 2}).json()["days"]) == 2
+
+
 def test_graph_links_sources_to_subjects_by_status(client):
     g = client.get(f"/v1/{MEMORY}/graph").json()
     assert len(g["subjects"]) == 10 and {s["id"] for s in g["sources"]} >= {"deploy", "probe-eu1", "wiki"}

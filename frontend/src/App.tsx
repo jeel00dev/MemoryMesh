@@ -1,4 +1,4 @@
-import { Activity, Check, ChevronsUpDown, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, RotateCcw, Search, Sun, Unplug } from "lucide-react";
+import { Activity, BookText, Check, ChevronsUpDown, Cpu, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, RotateCcw, Search, Sun, Unplug } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useState } from "react";
 import { api } from "./api";
@@ -11,7 +11,7 @@ import { FactsPage } from "./pages/Facts";
 import { GraphPage } from "./pages/Graph";
 import { OverviewPage } from "./pages/Overview";
 import { Mark } from "./ui/brand";
-import { Button, Dot, Kbd, MOD, Tip, useToast } from "./ui/kit";
+import { Button, Kbd, MOD, Tip, useToast } from "./ui/kit";
 
 const NAV: { page: Page; label: string; icon: typeof LayoutGrid }[] = [
   { page: "overview", label: "Overview", icon: LayoutGrid },
@@ -20,7 +20,6 @@ const NAV: { page: Page; label: string; icon: typeof LayoutGrid }[] = [
   { page: "activity", label: "Activity", icon: Activity },
   { page: "connect", label: "Connect", icon: Plug },
 ];
-
 
 export function App() {
   const mesh = useMesh();
@@ -45,14 +44,14 @@ export function App() {
   const title = NAV.find((n) => n.page === route.page)!.label;
   return (
     <div className="shell">
-      <Sidebar />
-      <main className="main">
+      <Rail />
+      <main className={`panel page-${route.page}`}>
         <header className="header">
           <h1>{title}</h1>
           <div className="grow" />
-          <Button variant="secondary" className="search-btn" onClick={() => setPalette(true)}>
-            <Search size={15} /> Search facts and pages <Kbd>{MOD} K</Kbd>
-          </Button>
+          <button className="search-btn" onClick={() => setPalette(true)}>
+            <Search size={15} /> <span>Search</span> <Kbd>{MOD} K</Kbd>
+          </button>
           <Tip content={<span>Add evidence <Kbd>N</Kbd></span>}>
             <Button variant="primary" onClick={() => setRemember(true)}><Plus size={16} /> Remember</Button>
           </Tip>
@@ -71,53 +70,95 @@ export function App() {
   );
 }
 
-function Sidebar() {
-  const { route, go, catalog, decisions } = useMesh();
+/* ------------------------------------------------------------------ rail */
+// Icons only; the rail widens over the page on hover or keyboard focus to show labels.
+// It stays open while one of its menus is open, so the pointer can travel into the menu.
+function Rail() {
+  const { route, go, catalog } = useMesh();
+  const [menus, setMenus] = useState(0);
+  const hold = (open: boolean) => setMenus((n) => Math.max(0, n + (open ? 1 : -1)));
   const facts = catalog?.subjects.reduce((n, s) => n + s.facts.length, 0);
-  const counts: Partial<Record<Page, number | undefined>> = { facts, activity: catalog?.counts.decisions ?? decisions.length };
+  const counts: Partial<Record<Page, number | undefined>> = { facts, activity: catalog?.counts.decisions };
   return (
-    <aside className="sidebar">
-      <div className="brand"><Mark /><span className="brand-name">MemoryMesh</span></div>
-      <MemorySwitcher />
-      <nav aria-label="Main">
+    <nav className={`rail${menus ? " held" : ""}`} aria-label="Main">
+      <div className="rail-inner">
+        <div className="rail-brand">
+          <Mark size={30} />
+          <span className="rail-label brand-name">MemoryMesh</span>
+        </div>
+        <MemorySwitcher onOpenChange={hold} />
+        <div className="rail-sep" />
         {NAV.map(({ page, label, icon: Icon }) => (
-          <button key={page} className="nav-item" aria-current={route.page === page ? "page" : undefined} onClick={() => go(page)}>
-            <Icon size={16} strokeWidth={1.75} />
-            {label}
-            {counts[page] !== undefined && <span className="count">{counts[page]}</span>}
+          <button key={page} className="rail-item" aria-current={route.page === page ? "page" : undefined} onClick={() => go(page)} aria-label={label}>
+            <Icon size={19} strokeWidth={1.6} />
+            <span className="rail-label">{label}</span>
+            {counts[page] !== undefined && <span className="rail-count">{counts[page]}</span>}
           </button>
         ))}
-      </nav>
-      <div className="sidebar-foot">
+        <div className="grow" />
+        <a className="rail-item" href="/docs" target="_blank" rel="noreferrer" aria-label="API reference">
+          <BookText size={19} strokeWidth={1.6} />
+          <span className="rail-label">API reference</span>
+        </a>
+        <ThemeMenu onOpenChange={hold} />
         <ModelStatus />
-        <ThemeSwitch />
       </div>
-    </aside>
+    </nav>
   );
 }
 
-function MemorySwitcher() {
+function MemorySwitcher({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
   const { memories, route, setMemory, catalog } = useMesh();
   const name = route.memory ?? "—";
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
-        <button className="switcher" aria-label="Switch memory">
-          <span className="glyph">{name.slice(0, 1)}</span>
-          <span className="grow stack">
-            <span className="truncate" style={{ fontWeight: 600, fontSize: 13.5 }}>{name}</span>
-            <span className="truncate faint small">{catalog?.domain.pack ?? "memory"}</span>
+        <button className="rail-item memory" aria-label={`Memory: ${name}. Switch memory`}>
+          <span className="memory-glyph">{name.slice(0, 1)}</span>
+          <span className="rail-label stack">
+            <span className="memory-name">{name}</span>
+            <span className="memory-domain">{catalog?.domain.pack ?? "memory"}</span>
           </span>
-          <ChevronsUpDown size={15} color="var(--text-3)" />
+          <ChevronsUpDown size={14} className="rail-label" />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="menu" align="start" sideOffset={6}>
+        <DropdownMenu.Content className="menu" side="right" align="start" sideOffset={10}>
           <DropdownMenu.Label className="menu-label">Memories</DropdownMenu.Label>
           {(memories ?? []).map((m) => (
             <DropdownMenu.Item key={m} className="menu-item" onSelect={() => setMemory(m)}>
-              <span className="glyph-sm">{m.slice(0, 1)}</span>{m}
+              <span className="memory-glyph sm">{m.slice(0, 1)}</span>{m}
               {m === route.memory && <Check size={15} style={{ marginLeft: "auto" }} />}
+            </DropdownMenu.Item>
+          ))}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+function ThemeMenu({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
+  const { theme, setTheme } = useMesh();
+  const options: { value: Theme; icon: typeof Sun; label: string }[] = [
+    { value: "dark", icon: Moon, label: "Dark" }, { value: "light", icon: Sun, label: "Light" }, { value: "system", icon: Monitor, label: "System" },
+  ];
+  const current = options.find((o) => o.value === theme) ?? options[0];
+  const Icon = current.icon;
+  return (
+    <DropdownMenu.Root onOpenChange={onOpenChange}>
+      <DropdownMenu.Trigger asChild>
+        <button className="rail-item" aria-label={`Theme: ${current.label}`}>
+          <Icon size={19} strokeWidth={1.6} />
+          <span className="rail-label">Theme</span>
+          <span className="rail-count">{current.label}</span>
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content className="menu" side="right" align="end" sideOffset={10}>
+          {options.map(({ value, icon: OptionIcon, label }) => (
+            <DropdownMenu.Item key={value} className="menu-item" onSelect={() => setTheme(value)}>
+              <OptionIcon size={15} />{label}
+              {theme === value && <Check size={15} style={{ marginLeft: "auto" }} />}
             </DropdownMenu.Item>
           ))}
         </DropdownMenu.Content>
@@ -130,33 +171,18 @@ function ModelStatus() {
   const { model } = useMesh();
   const ready = model !== "off" && model !== "offline";
   return (
-    <Tip side="right" content={ready ? "Free-text messages are read on this machine." : "Typed facts work. Messages wait in the inbox until a local model runs."}>
-      <div className="status-line">
-        <Dot tone={ready ? "ok" : "mute"} />
-        <span className="grow truncate">{ready ? "Local model ready" : "Local model offline"}</span>
-      </div>
-    </Tip>
-  );
-}
-
-function ThemeSwitch() {
-  const { theme, setTheme } = useMesh();
-  const options: { value: Theme; icon: typeof Sun; label: string }[] = [
-    { value: "light", icon: Sun, label: "Light" }, { value: "dark", icon: Moon, label: "Dark" }, { value: "system", icon: Monitor, label: "System" },
-  ];
-  return (
-    <div className="segmented theme" role="radiogroup" aria-label="Theme">
-      {options.map(({ value, icon: Icon, label }) => (
-        <Tip key={value} content={label}>
-          <button role="radio" aria-checked={theme === value} aria-selected={theme === value} aria-label={label} onClick={() => setTheme(value)}>
-            <Icon size={14} />
-          </button>
-        </Tip>
-      ))}
+    <div className="rail-item static" role="status"
+         aria-label={ready ? "Local model ready" : "Local model offline: typed facts work, messages wait in the inbox"}>
+      <span className="icon-with-dot"><Cpu size={19} strokeWidth={1.6} /><span className={`status-dot${ready ? " ok" : ""}`} /></span>
+      <span className="rail-label stack">
+        <span>{ready ? "Local model ready" : "Local model offline"}</span>
+        <span className="memory-domain">{ready ? "Messages are read on this machine" : "Messages wait in the inbox"}</span>
+      </span>
     </div>
   );
 }
 
+/* ------------------------------------------------------- empty and error */
 function FirstRun() {
   const { reload } = useMesh();
   const toast = useToast();
@@ -174,26 +200,30 @@ function FirstRun() {
     }
   };
   return (
-    <div className={`first-run${connect ? " wide" : ""}`}>
-      <Mark size={44} />
-      <h1>Memory that knows what changed, and when</h1>
-      <p>Load a week of fleet operations to explore, or connect an agent and start remembering.</p>
-      <div className="row" style={{ justifyContent: "center" }}>
-        <Button variant="primary" onClick={load} disabled={busy}>{busy ? "Loading…" : "Load the fleet demo"}</Button>
-        {!connect && <Button variant="secondary" onClick={() => setConnect(true)}>Connect an agent</Button>}
+    <div className="solo">
+      <div className={`first-run${connect ? " wide" : ""}`}>
+        <Mark size={48} />
+        <h1>Memory that knows what changed, and when</h1>
+        <p>Load a week of fleet operations to explore, or connect an agent and start remembering.</p>
+        <div className="row" style={{ justifyContent: "center" }}>
+          <Button variant="primary" onClick={load} disabled={busy}>{busy ? "Loading…" : "Load the fleet demo"}</Button>
+          {!connect && <Button variant="secondary" onClick={() => setConnect(true)}>Connect an agent</Button>}
+        </div>
+        {connect && <div style={{ marginTop: 32, textAlign: "left" }}><ConnectPage /></div>}
       </div>
-      {connect && <div style={{ marginTop: 32, textAlign: "left" }}><ConnectPage /></div>}
     </div>
   );
 }
 
 function Offline({ message }: { message: string }) {
   return (
-    <div className="first-run">
-      <span className="big-icon"><Unplug size={22} /></span>
-      <h1>Can't reach MemoryMesh</h1>
-      <p>{message}</p>
-      <Button variant="secondary" onClick={() => window.location.reload()}><RotateCcw size={15} /> Try again</Button>
+    <div className="solo">
+      <div className="first-run">
+        <span className="big-icon"><Unplug size={22} /></span>
+        <h1>Can't reach MemoryMesh</h1>
+        <p>{message}</p>
+        <Button variant="secondary" onClick={() => window.location.reload()}><RotateCcw size={15} /> Try again</Button>
+      </div>
     </div>
   );
 }

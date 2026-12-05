@@ -386,6 +386,18 @@ class MeshService:
                 "inbox": [_inbox_view(r) for r in self.store.inbox_recent(tenant)]}
 
     # ------------------------------------------------------------- lineage
+    def activity(self, tenant: str, days: int = 30) -> dict[str, Any]:
+        """Evidence received and decisions made per UTC day (by action), for the latest `days` days with any."""
+        self._pack(tenant)
+        data = self.store.activity_by_day(tenant)
+        by_day: dict[str, dict[str, Any]] = {}
+        for r in data["decisions"]:
+            day = by_day.setdefault(r["day"].isoformat(), {"day": r["day"].isoformat(), "evidence": 0, "decisions": {}})
+            day["decisions"][r["action"]] = r["n"]
+        for r in data["evidence"]:
+            by_day.setdefault(r["day"].isoformat(), {"day": r["day"].isoformat(), "evidence": 0, "decisions": {}})["evidence"] = r["n"]
+        return {"days": sorted(by_day.values(), key=lambda d: d["day"])[-days:]}
+
     def graph(self, tenant: str) -> dict[str, Any]:
         """The whole memory as a graph: sources, subjects, and how many claims each source made about each
         subject, by status. `lineage` expands one subject into its evidence, facts and conclusions."""
