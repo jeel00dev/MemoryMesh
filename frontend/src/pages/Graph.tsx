@@ -26,7 +26,7 @@ type Wire = { from: string; to: string; tone: WireTone; width?: number };
 const TYPE_LABEL: Record<NodeType, string> = { source: "Source", evidence: "Evidence", fact: "Fact", conclusion: "Derived", subject: "Subject" };
 const TONE_COLOR: Record<WireTone, string> = {
   support: "var(--mark)", dispute: "var(--mark-dispute)", other: "var(--mark-neutral)", plan: "var(--mark-neutral)",
-  attention: "var(--warn)", said: "var(--text-3)", derive: "var(--node-conclusion)", link: "var(--text-3)",
+  attention: "var(--warn)", said: "var(--text-3)", derive: "var(--text-2)", link: "var(--text-3)",
 };
 const LEGEND: [WireTone, string][] = [
   ["support", "Supports"], ["dispute", "Disputes"], ["attention", "Needs context"], ["plan", "Plan"],
@@ -370,7 +370,7 @@ function MemoryBoard({ graph, catalog, selected, onSelect, toolbar }: {
       ...sources.map((s): BoardNode => {
         const claims = graph.links.filter((l) => l.source === s.id).reduce((n, l) => n + l.claims, 0);
         return {
-          id: `src:${s.id}`, type: "source", column: 0, width: 214, label: `${s.name}, weight ${s.authority}`,
+          id: `src:${s.id}`, type: "source", column: 0, width: 232, label: `${s.name}, weight ${s.authority}`,
           title: <><SourceIcon kind={s.kind} size={14} />{s.name}</>,
           rows: [
             { kind: "line", content: <span className="muted">{kindLabel(s.kind)} · weight {s.authority}</span> },
@@ -475,7 +475,7 @@ function SubjectBoard({ lineage, catalog, selected, onSelect, toolbar }: {
     const nodes: BoardNode[] = [];
     for (const s of lineage.sources) {
       nodes.push({
-        id: s.id, type: "source", column: 0, width: 212, label: `${s.name}, weight ${s.authority}`,
+        id: s.id, type: "source", column: 0, width: 226, label: `${s.name}, weight ${s.authority}`,
         title: <><SourceIcon kind={s.kind} size={14} />{s.name}</>,
         rows: [
           { kind: "line", content: <span className="muted">{kindLabel(s.kind)} · weight {s.authority}</span> },

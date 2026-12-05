@@ -1,87 +1,95 @@
-/* Design tokens: one warm palette for the whole app, built from six swatches
-     #1A120E  #3A2418  #6B4A2E  #A88462  #D5C4AE  #4A4A46
-   plus the copper glow behind them. Surfaces, lines and text come from the swatches.
-   The swatches are too muted to tell chart series apart (OKLCH chroma 0.02–0.07), so data marks use
-   copper, verdigris and rose, each checked for colour-blind separation in both themes.
-   Every text colour measures at least 4.5:1 (WCAG AA) on the surfaces it sits on.
-   Dark is the default; `.light` switches the whole app. */
+/* Design tokens, taken from the Z.ai code editor (sampled from a screenshot, 5 Dec 2026):
+     frame #1a1a1a · main panel #171717 (border #2e2e2e) · cards #1f1f1f / #262626 (border #3b3b3b) · selected row #313131
+     text #e5e5e5 / #939393 · blue #00a6f4 for selection, #13668d for the primary action
+     red #fb2c36, yellow #ffca28, green #00c950: used sparingly, for status only.
+   Two deliberate changes: tertiary text is #8f8f8f instead of #606060 (which reads at 2.6:1; every text colour here
+   is at least 4.5:1 on its surface), and red text uses #ff6467 because #fb2c36 is just under 4.5:1 on cards.
+   Chart marks are blue (supports), red (disputes) and a darker green (confirmations), checked for colour-blind
+   separation; green never sits next to red. Dark is the default; `.light` switches the whole app.
+   Corners, measured on the same screenshot: window 18px, floating cards 14px, panels and inner cards 12px,
+   icon buttons 8px, rows 7–8px, chips fully round. */
 
 :root {
   color-scheme: dark;
 
-  /* surfaces: frame < panel < card < raised */
-  --app: #130d0a;            /* frame and sidebar rail */
-  --panel: #1a120e;          /* the inset main panel */
-  --card: #211712;
-  --raised: #2a1e17;         /* menus, dialogs, popovers */
-  --well: #120c09;           /* code, insets, segmented tracks */
-  --hover: rgba(213, 196, 174, 0.06);
-  --active: rgba(213, 196, 174, 0.1);
+  /* surfaces: frame < panel; cards and floating surfaces sit lighter, as in the editor */
+  --app: #1a1a1a;
+  --panel: #171717;
+  --panel-line: #2e2e2e;
+  --card: #1f1f1f;
+  --raised: #262626;
+  --well: #262626;
+  --hover: rgba(255, 255, 255, 0.045);
+  --active: rgba(255, 255, 255, 0.09);
 
   /* lines */
-  --line: rgba(213, 196, 174, 0.09);
-  --line-strong: rgba(213, 196, 174, 0.16);
+  --line: #2a2a2a;
+  --line-strong: #3b3b3b;
 
   /* text */
-  --text: #f2eadf;
-  --text-2: #c4b29c;
-  --text-3: #a39079;
+  --text: #e5e5e5;
+  --text-2: #ababab;
+  --text-3: #8f8f8f;
 
-  /* accent: sand for primary actions, copper for highlights */
-  --accent: #d5c4ae;
-  --accent-hover: #e4d7c6;
-  --accent-ink: #1a120e;
-  --accent-text: #e79b5c;
-  --accent-soft: rgba(221, 124, 51, 0.14);
-  --accent-soft-2: rgba(221, 124, 51, 0.24);
-  --glow: #dd7c33;
-  --focus: #e79b5c;
+  /* accent: one blue */
+  --accent: #13668d;
+  --accent-hover: #17749f;
+  --accent-ink: #ffffff;
+  --accent-text: #00a6f4;
+  --accent-soft: rgba(0, 166, 244, 0.12);
+  --accent-soft-2: rgba(0, 166, 244, 0.22);
+  --glow: #00a6f4;
+  --focus: #00a6f4;
 
   /* status: text and a quiet fill */
-  --ok: #9bc28c;   --ok-bg: rgba(155, 194, 140, 0.12);
-  --warn: #e8ae55; --warn-bg: rgba(232, 174, 85, 0.12);
-  --bad: #ee7660;  --bad-bg: rgba(238, 118, 96, 0.12);
-  --mute: #c4b29c; --mute-bg: rgba(213, 196, 174, 0.08);
+  --ok: #00c950;   --ok-bg: rgba(0, 201, 80, 0.1);
+  --warn: #ffca28; --warn-bg: rgba(255, 202, 40, 0.1);
+  --bad: #ff6467;  --bad-bg: rgba(251, 44, 54, 0.12);
+  --mute: #ababab; --mute-bg: rgba(255, 255, 255, 0.06);
 
-  /* data marks (validated: dataviz checks, dark surface #211712) */
-  --mark: #dd7c33;            /* supports, changes */
-  --mark-2: #1fa79f;          /* confirmations */
-  --mark-dispute: #e0508c;    /* disputes */
-  --mark-neutral: #7a6d62;    /* everything else */
-  --belief: rgba(221, 124, 51, 0.26);
-  --belief-old: rgba(213, 196, 174, 0.08);
-  --belief-dispute: rgba(224, 80, 140, 0.24);
+  /* data marks (validated with the dataviz checks on #1f1f1f and #171717) */
+  --mark: #00a6f4;            /* supports, the value being read, changes */
+  --mark-2: #00a63e;          /* confirmations */
+  --mark-dispute: #fb2c36;    /* disputes */
+  --mark-neutral: #6b6b6b;    /* everything else */
+  --belief: rgba(0, 166, 244, 0.2);
+  --belief-old: rgba(255, 255, 255, 0.06);
+  --belief-dispute: rgba(251, 44, 54, 0.2);
 
-  /* node graph: header colours run from raw input to refined knowledge */
-  --node-source: #6b4a2e;  --node-source-ink: #f2eadf;
-  --node-evidence: #4a4a46; --node-evidence-ink: #f2eadf;
-  --node-fact: #a88462;    --node-fact-ink: #1a120e;
-  --node-conclusion: #d5c4ae; --node-conclusion-ink: #1a120e;
-  --node-body: #241913;
-  --board: #110b08;
-  --board-dot: rgba(213, 196, 174, 0.09);
+  /* node graph: neutral headers, a small coloured dot per kind (like file-type icons) */
+  --node-body: #1f1f1f;
+  --node-head: #262626;
+  --node-source: #ffca28;
+  --node-evidence: #ff8904;
+  --node-fact: #00a6f4;
+  --node-conclusion: #a684ff;
+  --board: #141414;
+  --board-dot: rgba(255, 255, 255, 0.075);
 
-  /* the copper sheen on hero surfaces */
-  --sheen-glow: rgba(221, 124, 51, 0.2);
-  --sheen-light: rgba(213, 196, 174, 0.1);
-  --sheen-arc: rgba(213, 196, 174, 0.07);
+  /* the sheen on hero surfaces: a soft silver light at the top edge */
+  --sheen-glow: rgba(255, 255, 255, 0.055);
+  --sheen-light: rgba(255, 255, 255, 0.035);
+  --sheen-arc: rgba(255, 255, 255, 0.05);
 
   /* scrollbars */
-  --scroll: rgba(213, 196, 174, 0.16);
-  --scroll-hover: rgba(213, 196, 174, 0.3);
+  --scroll: rgba(255, 255, 255, 0.16);
+  --scroll-hover: rgba(255, 255, 255, 0.28);
 
-  /* materials */
+  /* corners (measured) */
   --r-xs: 4px;
   --r-sm: 6px;
   --r-md: 8px;
   --r-lg: 12px;
   --r-xl: 14px;
-  --r-2xl: 16px;
+  --r-2xl: 18px;
+  --r-pill: 999px;
+
+  /* depth */
   --shadow-xs: none;
-  --shadow-sm: 0 1px 0 rgba(255, 245, 230, 0.03) inset;
-  --shadow-node: 0 10px 28px -10px rgba(0, 0, 0, 0.7);
-  --shadow-pop: 0 0 0 1px rgba(213, 196, 174, 0.12), 0 18px 44px -10px rgba(0, 0, 0, 0.7);
-  --overlay: rgba(8, 5, 3, 0.62);
+  --shadow-sm: none;
+  --shadow-node: 0 12px 28px -12px rgba(0, 0, 0, 0.7);
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 18px 44px -10px rgba(0, 0, 0, 0.75);
+  --overlay: rgba(0, 0, 0, 0.6);
 
   /* type */
   --font: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -94,47 +102,53 @@
 
 .light {
   color-scheme: light;
-  --app: #e9e0d4;
-  --panel: #f6f1ea;
-  --card: #fffdf9;
-  --raised: #fffdf9;
-  --well: #efe7dc;
-  --hover: rgba(58, 36, 24, 0.05);
-  --active: rgba(58, 36, 24, 0.09);
-  --line: rgba(58, 36, 24, 0.1);
-  --line-strong: rgba(58, 36, 24, 0.18);
-  --text: #1f1510;
-  --text-2: #5e4a3a;
-  --text-3: #715c4a;
-  --accent: #3a2418;
-  --accent-hover: #4a2f20;
-  --accent-ink: #f6eee4;
-  --accent-text: #9a5420;
-  --accent-soft: rgba(196, 101, 28, 0.12);
-  --accent-soft-2: rgba(196, 101, 28, 0.2);
-  --glow: #c4651c;
-  --focus: #9a5420;
-  --ok: #346e33;   --ok-bg: rgba(52, 110, 51, 0.1);
-  --warn: #8f5b0e; --warn-bg: rgba(143, 91, 14, 0.1);
-  --bad: #a93a26;  --bad-bg: rgba(169, 58, 38, 0.1);
-  --mute: #5e4a3a; --mute-bg: rgba(58, 36, 24, 0.06);
-  --mark: #c4651c;
-  --mark-2: #008c84;
-  --mark-dispute: #c0306e;
-  --mark-neutral: #9a8b7e;
-  --belief: rgba(196, 101, 28, 0.2);
-  --belief-old: rgba(58, 36, 24, 0.07);
-  --belief-dispute: rgba(192, 48, 110, 0.16);
-  --node-body: #fffdf9;
-  --board: #efe7dc;
-  --board-dot: rgba(58, 36, 24, 0.14);
-  --sheen-glow: rgba(196, 101, 28, 0.13);
-  --sheen-light: rgba(255, 255, 255, 0.7);
-  --sheen-arc: rgba(58, 36, 24, 0.05);
-  --scroll: rgba(58, 36, 24, 0.2);
-  --scroll-hover: rgba(58, 36, 24, 0.34);
-  --shadow-sm: 0 1px 2px rgba(58, 36, 24, 0.05);
-  --shadow-node: 0 8px 22px -10px rgba(58, 36, 24, 0.35);
-  --shadow-pop: 0 0 0 1px rgba(58, 36, 24, 0.1), 0 16px 40px -12px rgba(58, 36, 24, 0.28);
-  --overlay: rgba(31, 21, 16, 0.32);
+  --app: #ececec;
+  --panel: #fafafa;
+  --panel-line: #dedede;
+  --card: #ffffff;
+  --raised: #ffffff;
+  --well: #f2f2f2;
+  --hover: rgba(0, 0, 0, 0.04);
+  --active: rgba(0, 0, 0, 0.07);
+  --line: #e8e8e8;
+  --line-strong: #d4d4d4;
+  --text: #171717;
+  --text-2: #525252;
+  --text-3: #6b6b6b;
+  --accent: #13668d;
+  --accent-hover: #0f5878;
+  --accent-ink: #ffffff;
+  --accent-text: #0069a8;
+  --accent-soft: rgba(0, 132, 209, 0.1);
+  --accent-soft-2: rgba(0, 132, 209, 0.18);
+  --glow: #0084d1;
+  --focus: #0084d1;
+  --ok: #016630;   --ok-bg: rgba(0, 166, 62, 0.1);
+  --warn: #894b00; --warn-bg: rgba(255, 185, 0, 0.14);
+  --bad: #c10007;  --bad-bg: rgba(231, 0, 11, 0.08);
+  --mute: #525252; --mute-bg: rgba(0, 0, 0, 0.05);
+  --mark: #0084d1;
+  --mark-2: #00a63e;
+  --mark-dispute: #e7000b;
+  --mark-neutral: #a3a3a3;
+  --belief: rgba(0, 132, 209, 0.14);
+  --belief-old: rgba(0, 0, 0, 0.05);
+  --belief-dispute: rgba(231, 0, 11, 0.12);
+  --node-body: #ffffff;
+  --node-head: #f5f5f5;
+  --node-source: #d08700;
+  --node-evidence: #f54900;
+  --node-fact: #0084d1;
+  --node-conclusion: #7f22fe;
+  --board: #f2f2f2;
+  --board-dot: rgba(0, 0, 0, 0.12);
+  --sheen-glow: rgba(0, 0, 0, 0.025);
+  --sheen-light: rgba(255, 255, 255, 0.8);
+  --sheen-arc: rgba(0, 0, 0, 0.04);
+  --scroll: rgba(0, 0, 0, 0.18);
+  --scroll-hover: rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-node: 0 10px 24px -12px rgba(0, 0, 0, 0.25);
+  --shadow-pop: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 16px 40px -12px rgba(0, 0, 0, 0.22);
+  --overlay: rgba(0, 0, 0, 0.28);
 }

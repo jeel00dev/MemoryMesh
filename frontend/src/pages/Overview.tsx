@@ -152,7 +152,7 @@ function ActivityCard({ days }: { days: ActivityDay[] }) {
   const max = Math.ceil(Math.max(...totals, 1) / step) * step;
   const y = (v: number) => top + plotH - (v / max) * plotH;
   const slot = plotW / Math.max(1, series.length);
-  const barW = Math.min(46, slot * 0.58);
+  const barW = Math.min(30, slot * 0.42);
   const ticks: number[] = [];
   for (let v = 0; v <= max; v += step) ticks.push(v);
   const tip = hover !== null ? series[hover] : null;

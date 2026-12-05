@@ -1,14 +1,15 @@
 import { BookOpen, Boxes, MessageSquare, Radar, Rocket, Ticket, User } from "lucide-react";
 import { Tip } from "./kit";
 
-/** The mark: an M whose legs are cut away from the V by thin diagonal gaps. Brand colours, same in both themes. */
+/** The mark: an M whose legs are cut away from the V by thin diagonal gaps, light on a dark tile in both themes. */
 export function Mark({ size = 28 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" className="mark">
-      <rect width="32" height="32" rx="7.5" fill="#3a2418" />
-      <g transform="translate(16 16) scale(1.1) translate(-16 -16)">
-        <path d="M7 23 V9 H9.6 L10.6 10.8 V23 Z M25 23 V9 H22.4 L21.4 10.8 V23 Z" fill="#d5c4ae" />
-        <path d="M10.9 9 H14.5 L16 11.7 L17.5 9 H21.1 L16 18.3 Z" fill="#e08a45" />
+      <rect width="32" height="32" rx="8" fill="#262626" />
+      <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="none" stroke="#ffffff" strokeOpacity="0.1" />
+      <g transform="translate(16 16) scale(1.1) translate(-16 -16)" fill="#f0f0f0">
+        <path d="M7 23 V9 H9.6 L10.6 10.8 V23 Z M25 23 V9 H22.4 L21.4 10.8 V23 Z" />
+        <path d="M10.9 9 H14.5 L16 11.7 L17.5 9 H21.1 L16 18.3 Z" />
       </g>
     </svg>
   );
