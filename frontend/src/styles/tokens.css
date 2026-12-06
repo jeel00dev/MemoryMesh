@@ -109,14 +109,16 @@
      coloured light */
   --shadow-xs: none;
   --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 1px 2px rgba(0, 0, 0, 0.55), 0 10px 28px -12px rgba(0, 0, 0, 0.8);
-  --shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.075), inset 0 -1px 0 rgba(0, 0, 0, 0.22), 0 1px 1px rgba(0, 0, 0, 0.3), 0 6px 12px -4px rgba(0, 0, 0, 0.35),
+  --shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 1px rgba(0, 0, 0, 0.3), 0 6px 12px -4px rgba(0, 0, 0, 0.35),
                   0 22px 38px -14px rgba(0, 0, 0, 0.55), 0 48px 90px -30px rgba(0, 0, 0, 0.7);
   --shadow-float-hover: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 2px 3px rgba(0, 0, 0, 0.3), 0 10px 18px -6px rgba(0, 0, 0, 0.4),
                         0 30px 50px -16px rgba(0, 0, 0, 0.6), 0 64px 110px -34px rgba(0, 0, 0, 0.78);
-  /* the card's material: light from above that deepens a little toward the bottom, a faint sheen in the top-left
-     corner, and a fine grain (3.5 %) that gives the surface a matte, tactile finish and dithers the gradient */
-  --card-light: radial-gradient(120% 90% at 0% 0%, rgba(255, 255, 255, 0.035), transparent 55%),
-                linear-gradient(180deg, rgba(255, 255, 255, 0.03) 0%, rgba(255, 255, 255, 0) 42%, rgba(0, 0, 0, 0.11) 100%);
+  /* the card's material: lit from the top left, deepening toward the bottom right (about a tenth of the way from
+     light to dark across the card), and a fine grain (3.5 %) for a matte finish that also dithers the gradient */
+  --card-light: linear-gradient(160deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.025) 30%, rgba(255, 255, 255, 0) 52%,
+                rgba(0, 0, 0, 0.2) 100%);
+  /* controls inside cards (segmented controls, steppers, secondary buttons) are lit the same way, from above */
+  --control-light: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, 0.14) 100%);
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
 
   /* glass (after Liquid Glass): a translucent tinted fill that blurs and brightens what is behind it, a lit top edge
@@ -216,7 +218,8 @@
                   0 30px 60px -22px rgba(16, 24, 40, 0.22);
   --shadow-float-hover: 0 0 0 1px rgba(16, 24, 40, 0.02), 0 2px 4px rgba(16, 24, 40, 0.07), 0 16px 30px -10px rgba(16, 24, 40, 0.17),
                         0 42px 80px -26px rgba(16, 24, 40, 0.28);
-  --card-light: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 45%, rgba(15, 23, 42, 0.028) 100%);
+  --card-light: linear-gradient(160deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 38%, rgba(15, 23, 42, 0.05) 100%);
+  --control-light: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0) 60%, rgba(15, 23, 42, 0.035) 100%);
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.022'/%3E%3C/svg%3E");
   --glass-fill: rgba(255, 255, 255, 0.6);
   --glass-tint: linear-gradient(180deg, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0.3) 100%);

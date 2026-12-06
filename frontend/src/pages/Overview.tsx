@@ -297,10 +297,11 @@ function MonthCard({ days, sources, month, first, last, onMonth }: {
   const ticks: number[] = [];
   for (let v = 0; v <= max; v += step) ticks.push(v);
   const slot = plotW / keys.length;
-  const gap = Math.max(3, Math.min(8, Math.round(slot * 0.16)));
+  // bars a little narrower than their slot, so each day stands on its own
+  const gap = Math.max(4, Math.min(14, Math.round(slot * 0.3)));
   const barW = Math.max(2, slot - gap);
   const x0 = (i: number) => left + i * slot + gap / 2;
-  const radius = Math.max(2, Math.min(7, barW / 2.6));
+  const radius = Math.max(2, Math.min(6, barW / 3));
 
   // stacked bottom-up in series order; a segment keeps 3px so one claim stays visible and hoverable
   const bars = rows.map((_, i) => {
@@ -357,18 +358,13 @@ function MonthCard({ days, sources, month, first, last, onMonth }: {
         <svg key={`${month}-${dim}`} width={width} height={H} role="group"
              aria-label={`${num(monthTotal)} ${unit} over the ${keys.length} days of ${monthName(month)}, by ${DIMS.find((d) => d.id === dim)!.label.toLowerCase()}`}>
           <defs>
+            {/* each colour as itself at the top of a segment, settling a little into the card at its foot */}
             {series.map((x) => (
               <linearGradient key={x.id} id={`${uid}g${x.id}`} x1="0" x2="0" y1="0" y2="1">
-                <stop offset="0" style={{ stopColor: `color-mix(in oklab, ${x.color}, white 24%)` }} />
-                <stop offset="0.55" style={{ stopColor: x.color }} />
-                <stop offset="1" style={{ stopColor: `color-mix(in oklab, ${x.color}, black 16%)` }} />
+                <stop offset="0" style={{ stopColor: x.color }} />
+                <stop offset="1" style={{ stopColor: `color-mix(in oklab, ${x.color} 74%, var(--card))` }} />
               </linearGradient>
             ))}
-            <linearGradient id={`${uid}gloss`} x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0" style={{ stopColor: "#fff", stopOpacity: 0.3 }} />
-              <stop offset="0.07" style={{ stopColor: "#fff", stopOpacity: 0.1 }} />
-              <stop offset="0.4" style={{ stopColor: "#fff", stopOpacity: 0 }} />
-            </linearGradient>
             {bars.map((segs, i) => {
               if (!segs.length) return null;
               const t = segs[segs.length - 1].y1;
@@ -397,12 +393,15 @@ function MonthCard({ days, sources, month, first, last, onMonth }: {
               {bars[i].map((g, j) => {
                 const topmost = j === bars[i].length - 1;
                 const h = g.y0 - g.y1;
+                // every segment softly rounded, a quiet gap of card between segments
                 return (
                   <rect key={g.s.id} className={`seg${g.s.id === "other" ? " other" : ""}${lit && lit !== g.s.id ? " fade" : ""}${hover?.i === i && hover.id === g.s.id ? " on" : ""}`}
-                        x={x0(i)} y={topmost ? g.y1 : g.y1 + 2} width={barW} height={Math.max(1, topmost ? h : h - 2)} fill={`url(#${uid}g${g.s.id})`} />
+                        x={x0(i)} y={topmost ? g.y1 : g.y1 + 1.5} width={barW} height={Math.max(1, topmost ? h : h - 1.5)} rx={Math.min(2, barW / 4)}
+                        fill={`url(#${uid}g${g.s.id})`} />
                 );
               })}
-              <rect className="gloss" x={x0(i)} y={bars[i][bars[i].length - 1].y1} width={barW} height={base - bars[i][bars[i].length - 1].y1} fill={`url(#${uid}gloss)`} />
+              {/* a hairline of light along the top of the bar */}
+              <rect className="cap" x={x0(i)} y={bars[i][bars[i].length - 1].y1} width={barW} height={1} />
             </g>
           ))}
           {rows.map((d, i) => (
@@ -513,13 +512,16 @@ function YearCard({ days, graph, month, onMonth }: { days: ActivityDay[]; graph:
 
   const labelW = 30, gap = 3;
   const cell = Math.max(8, Math.min(20, Math.floor((width - labelW - (weeks - 1) * gap) / weeks)));
-  const gridW = labelW + weeks * (cell + gap) - gap, gridH = 18 + 7 * (cell + gap) - gap;
+  const head = 24; // month names, then a mark under the month shown in the chart, then the grid
+  const gridW = labelW + weeks * (cell + gap) - gap, gridH = head + 7 * (cell + gap) - gap;
   const columns = Array.from({ length: weeks }, (_, c) => Array.from({ length: 7 }, (_, r) => start + (c * 7 + r) * DAY_MS));
-  const months: { c: number; label: string }[] = [];
+  const months: { c: number; label: string; month: string }[] = [];
   columns.forEach((col, c) => {
     const firstOfMonth = col.find((t) => new Date(t).getUTCDate() === 1);
-    if (firstOfMonth !== undefined && (!months.length || c - months[months.length - 1].c >= 3)) months.push({ c, label: MON.format(firstOfMonth) });
+    if (firstOfMonth !== undefined && (!months.length || c - months[months.length - 1].c >= 3)) months.push({ c, label: MON.format(firstOfMonth), month: monthOf(keyOf(firstOfMonth)) });
   });
+  // the weeks that hold days of the month shown in the chart: one mark above them, instead of an outline on each day
+  const shownCols = columns.map((col, c) => (col.some((t) => t <= end && monthOf(keyOf(t)) === month) ? c : -1)).filter((c) => c >= 0);
 
   return (
     <section className="card year-card">
@@ -533,27 +535,31 @@ function YearCard({ days, graph, month, onMonth }: { days: ActivityDay[]; graph:
       </div>
       <div ref={wrap} className="year-grid" onMouseLeave={() => setHover(null)}>
         <svg width={gridW} height={gridH} role="img" aria-label={`Evidence per day over the ${weeks} weeks to ${LONG_DAY.format(end)}`}>
-          {months.map((m) => <text key={m.c} x={labelW + m.c * (cell + gap)} y={11} className="axis">{m.label}</text>)}
-          {["Mon", "Wed", "Fri"].map((d, i) => <text key={d} x={0} y={18 + (1 + i * 2) * (cell + gap) + cell - 2} className="axis">{d}</text>)}
+          {months.map((m) => <text key={m.c} x={labelW + m.c * (cell + gap)} y={11} className={`axis${m.month === month ? " on" : ""}`}>{m.label}</text>)}
+          {shownCols.length > 0 && (
+            <rect className="month-mark" x={labelW + shownCols[0] * (cell + gap)} y={15}
+                  width={(shownCols[shownCols.length - 1] - shownCols[0] + 1) * (cell + gap) - gap} height={2} rx={1} />
+          )}
+          {["Mon", "Wed", "Fri"].map((d, i) => <text key={d} x={0} y={head + (1 + i * 2) * (cell + gap) + cell - 2} className="axis">{d}</text>)}
           {columns.map((col, c) => col.map((t, r) => {
             if (t > end) return null;
             const key = keyOf(t), n = byDay.get(key) ?? 0;
-            const x = labelW + c * (cell + gap), yy = 18 + r * (cell + gap);
+            const x = labelW + c * (cell + gap), yy = head + r * (cell + gap);
             return (
-              <rect key={key} x={x} y={yy} width={cell} height={cell} rx={2.5}
-                    className={`heat l${level(n)}${monthOf(key) === month ? " in-month" : ""}${hover?.key === key ? " on" : ""}`}
+              <rect key={key} x={x} y={yy} width={cell} height={cell} rx={2.5} className={`heat l${level(n)}`}
                     onPointerEnter={() => setHover({ key, n, x, y: yy })} onClick={() => onMonth(monthOf(key))} />
             );
           }))}
+          {/* the day under the pointer: a ring drawn inside its own square, so it never covers a neighbour */}
+          {hover && <rect className="heat-ring" x={hover.x + 0.75} y={hover.y + 0.75} width={cell - 1.5} height={cell - 1.5} rx={2} />}
         </svg>
-        {hover && (
-          <div className="chart-tip heat-tip" role="status" style={{ left: Math.max(0, Math.min(hover.x - 40, gridW - 240)), top: hover.y + cell + 22 }}>
-            <b className="num">{hover.n ? num(hover.n) : "No"}</b> {hover.n === 1 ? "piece" : "pieces"} of evidence · {LONG_DAY.format(tOf(hover.key))}
-          </div>
-        )}
       </div>
       <div className="year-foot">
-        <span className="faint">Click a day to see its month above</span>
+        {/* what the pointer is on reads here, below the grid, rather than in a box over it */}
+        <span className="faint year-readout" role="status">
+          {hover ? <><b className="num">{hover.n ? num(hover.n) : "No"}</b> {hover.n === 1 ? "piece" : "pieces"} of evidence · {LONG_DAY.format(tOf(hover.key))}</>
+                 : "Click a day to see its month above"}
+        </span>
         <div className="grow" />
         <span className="faint">Less</span>
         {[0, 1, 2, 3, 4].map((l) => <i key={l} className={`heat-key l${l}`} />)}

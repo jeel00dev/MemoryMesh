@@ -121,7 +121,7 @@ h1, h2, h3, p { margin: 0; }
                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 16px -6px rgba(0, 0, 0, 0.45); }
 .header .btn { border-radius: var(--r-pill); padding: 0 16px; }
 .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
-.btn-secondary { background: var(--card); border-color: var(--line-strong); color: var(--text); }
+.btn-secondary { background: var(--control-light), var(--card); border-color: var(--line-strong); color: var(--text); }
 .btn-secondary:hover:not(:disabled) { background: var(--raised); }
 .btn-ghost { background: none; color: var(--text-2); }
 .btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); }
@@ -164,7 +164,8 @@ h1, h2, h3, p { margin: 0; }
 .card-head h2 { font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: -0.005em; }
 .card-head .sub { color: var(--text-3); font-size: 13px; }
 .card-body { padding: 0 16px 16px; }
-.card-row { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.card-row { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
+.card-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: 1px; background: var(--line); }
 
 /* The copper sheen: light gathering at the top edge, with two faint arcs. For hero surfaces only. */
 .sheen {
@@ -210,7 +211,7 @@ input.input[list]::-webkit-calendar-picker-indicator { opacity: 0; }
 .alert { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent); border-radius: 10px; background: var(--bad-bg); color: var(--bad); font-size: 13px; }
 .alert .muted { color: inherit; opacity: 0.85; }
 
-.segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--card); }
+.segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--control-light), var(--card); }
 .segmented button {
   height: 28px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--r-pill); background: none; color: var(--text-3);
   font-size: 13px; font-weight: 500; transition: background var(--fast), color var(--fast);
@@ -322,7 +323,7 @@ button.chip:hover { border-color: var(--line-strong); }
 /* the month: bars close together, a legend that names every series with its total */
 .month-card .card-head { flex-wrap: wrap; row-gap: 10px; }
 .month-card .card-head .sub b { color: var(--text); font-weight: 600; }
-.month-step { display: inline-flex; align-items: center; gap: 2px; margin-left: 10px; padding: 2px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--card); }
+.month-step { display: inline-flex; align-items: center; gap: 2px; margin-left: 10px; padding: 2px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--control-light), var(--card); }
 .month-step .icon-btn { width: 28px; height: 28px; border-radius: var(--r-pill); }
 .month-step .icon-btn:disabled { opacity: 0.35; pointer-events: none; }
 .month-name { min-width: 112px; color: var(--text); font-size: 13px; font-weight: 550; text-align: center; }
@@ -346,9 +347,11 @@ button.chip:hover { border-color: var(--line-strong); }
 
 /* the year: five numbers over one square per day */
 .year-card { padding: 0 0 14px; }
-.year-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.year-stats { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.year-stats::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: 0; height: 1px; background: var(--line-strong); }
 .stat { min-width: 0; padding: 16px 20px 14px; }
-.stat + .stat { border-left: 1px solid var(--line-strong); }
+.stat { position: relative; }
+.stat + .stat::before { content: ""; position: absolute; left: 0; top: 16px; bottom: 16px; width: 1px; background: var(--line-strong); }
 .stat-label { color: var(--text-2); font-size: 12.5px; font-weight: 500; }
 .stat-value { margin-top: 6px; font-size: 24px; line-height: 30px; font-weight: 620; letter-spacing: -0.02em; }
 .stat-value.text { font-size: 20px; }
@@ -361,9 +364,10 @@ button.chip:hover { border-color: var(--line-strong); }
 .heat.l2, .heat-key.l2 { fill: var(--heat-2); background: var(--heat-2); }
 .heat.l3, .heat-key.l3 { fill: var(--heat-3); background: var(--heat-3); }
 .heat.l4, .heat-key.l4 { fill: var(--heat-4); background: var(--heat-4); }
-.heat.in-month { stroke: var(--text-3); stroke-width: 1; }
-.heat.on { stroke: var(--text); stroke-width: 1.5; }
-.chart-tip.heat-tip { position: absolute; width: max-content; min-width: 0; padding: 6px 10px; font-size: 12px; white-space: nowrap; }
+.heat-ring { fill: none; stroke: var(--text); stroke-width: 1.5; pointer-events: none; }
+.month-mark { fill: var(--text-2); }
+.year-grid .axis.on { fill: var(--text); font-weight: 600; }
+.year-readout b { color: var(--text); font-weight: 600; }
 .year-foot { display: flex; align-items: center; gap: 4px; padding: 4px 22px 0; font-size: 12px; }
 .year-foot .faint { margin: 0 4px; }
 .heat-key { display: inline-block; width: 11px; height: 11px; border-radius: 2.5px; }
@@ -589,12 +593,12 @@ button.chip:hover { border-color: var(--line-strong); }
 
 /* --------------------------------------------------------------- activity */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+/* day bands and row lines stay inside the card: inset, so nothing runs into its border */
 .day-head {
-  position: sticky; top: 60px; z-index: 2; display: flex; justify-content: space-between; padding: 8px 16px;
-  border-bottom: 1px solid var(--line); background: var(--well); color: var(--text-2); font-size: 12.5px; font-weight: 600;
+  position: sticky; top: 60px; z-index: 2; display: flex; justify-content: space-between; margin: 8px 8px 2px; padding: 7px 10px;
+  border-radius: 9px; background: var(--well); color: var(--text-2); font-size: 12.5px; font-weight: 600;
 }
-section:first-child > .day-head { border-radius: var(--r-lg) var(--r-lg) 0 0; }
-.activity-row + .activity-row { border-top: 1px solid var(--line); }
+.activity-row + .activity-row::before { content: ""; display: block; height: 1px; margin: 0 16px; background: var(--line); }
 .activity-main {
   display: grid; grid-template-columns: 40px 18px minmax(180px, 300px) 150px minmax(0, 1fr) 16px; align-items: center; gap: 12px;
   width: 100%; padding: 9px 16px; border: 0; background: none; text-align: left; transition: background var(--fast);
@@ -899,7 +903,7 @@ section:first-child > .day-head { border-radius: var(--r-lg) var(--r-lg) 0 0; }
 /* the month chart */
 .activity-chart .grid { stroke: var(--line); stroke-dasharray: 2 6; }
 .activity-chart .grid.base { stroke: var(--line-strong); stroke-dasharray: none; }
-.activity-chart .track { fill: rgba(255, 255, 255, 0.022); transition: fill var(--t-smooth) var(--spring-smooth); }
+.activity-chart .track { fill: rgba(255, 255, 255, 0.018); transition: fill var(--t-smooth) var(--spring-smooth); }
 .activity-chart .track.on { fill: rgba(255, 255, 255, 0.075); }
 .activity-chart .bar {
   transform-box: fill-box; transform-origin: 50% 100%;
@@ -910,13 +914,14 @@ section:first-child > .day-head { border-radius: var(--r-lg) var(--r-lg) 0 0; }
 .activity-chart .bar.dim { opacity: 0.32; }
 .activity-chart .seg { transition: opacity var(--t-smooth) var(--spring-smooth), filter var(--med); }
 .activity-chart .seg.fade { opacity: 0.16; }
-.activity-chart .seg.other { opacity: 0.55; }
+.activity-chart .seg.other { opacity: 0.42; }
 .activity-chart .seg.other.fade { opacity: 0.1; }
-.activity-chart .seg.on { filter: brightness(1.2) saturate(1.1); }
-.activity-chart .gloss { pointer-events: none; }
+.activity-chart .cap { fill: rgba(255, 255, 255, 0.28); pointer-events: none; }
+.light .activity-chart .cap { fill: rgba(255, 255, 255, 0.55); }
+.activity-chart .seg.on { filter: brightness(1.15); }
 .activity-chart .hit { fill: transparent; outline: none; cursor: default; }
 .activity-chart .hit:focus-visible { stroke: var(--focus); stroke-width: 2px; }
-.activity-chart .avg line { stroke: var(--text-3); stroke-dasharray: 4 5; opacity: 0.7; }
+.activity-chart .avg line { stroke: var(--text-3); stroke-dasharray: 3 6; opacity: 0.55; }
 .activity-chart .avg text { fill: var(--text-3); font-size: 11px; font-weight: 550; }
 .activity-chart .axis { transition: fill var(--med); }
 .activity-chart .axis.on { fill: var(--text); font-weight: 600; }
@@ -926,9 +931,9 @@ section:first-child > .day-head { border-radius: var(--r-lg) var(--r-lg) 0 0; }
 .month-legend-item.quiet { opacity: 0.45; }
 .month-legend-item[aria-pressed="true"] { background: var(--active); }
 
-/* the year grid: a day swells under the pointer on the bouncy spring */
-.heat { transform-box: fill-box; transform-origin: center; transition: transform var(--t-bouncy) var(--spring-bouncy), opacity var(--fast); }
-.heat:hover { transform: scale(1.4); }
+/* the year grid: the day under the pointer gets a ring inside its own square (no growing over its neighbours) */
+.heat { transition: filter var(--fast); }
+.heat:hover { filter: brightness(1.2); }
 
 /* continuous corners, where the browser draws them: a little larger radius keeps the same visual size */
 @supports (corner-shape: squircle) {
