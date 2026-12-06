@@ -90,8 +90,6 @@ export function OverviewPage() {
 
   return (
     <div className="overview">
-      {/* a green-yellow light standing behind the cards, as in a lit scene: it shows between them and lights their edges */}
-      <div className="ov-light" aria-hidden="true" />
       <Tiles catalog={catalog} series={series} attention={items} graph={graph} />
       <MonthCard days={days} sources={graph?.sources ?? catalog.sources} month={shown} first={first} last={last} onMonth={setMonth} />
       <YearCard days={days} graph={graph} month={shown} onMonth={setMonth} />
@@ -145,11 +143,11 @@ function Tiles({ catalog, series, attention, graph }: { catalog: Catalog; series
   );
 }
 
-/** One of the five colours per tile: its sparkline, a soft light in its corner and the glow it casts below. */
+/** One of the five colours per tile, for its sparkline. */
 function Tile({ label, value: v, note, points, tone, hue }: { label: string; value: number; note: string; points: number[]; tone?: Tone; hue: string }) {
   const shown = useCountUp(v);
   return (
-    <div className="card tile" style={{ "--hue": `var(${hue})` } as CSSProperties}>
+    <div className="card tile">
       <div className="tile-label">{tone && <span className={`dot ${tone}`} />}{label}</div>
       <div className="tile-row">
         <div className="tile-value num">{num(shown)}</div>

@@ -34,7 +34,7 @@ export function Segmented({ label, className = "", children }: { label: string; 
 }
 
 /** A number that counts up to its value once, when it first appears (skipped when motion is reduced). */
-export function useCountUp(value: number, ms = 900): number {
+export function useCountUp(value: number, ms = 480): number {
   const [shown, setShown] = useState(value);
   const done = useRef(false);
   useLayoutEffect(() => {
