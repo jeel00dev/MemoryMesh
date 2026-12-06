@@ -1,12 +1,12 @@
 // Activity: every decision, newest first, grouped by day. Pages are fetched from the server as you scroll,
 // so a memory with thousands of decisions stays fast; filters and search run on the server too.
-import { ArrowUpRight, ChevronDown, ChevronRight, GitCommitVertical, Inbox, Search } from "lucide-react";
+import { ArrowUpRight, ChevronRight, GitCommitVertical, Inbox, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Decision, type Message } from "../api";
 import { ACTION, attr, ctx, dayOf, dayStart, ms, num, short, stated, summary, timeOf, when, type Tone } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { SourceIcon } from "../ui/brand";
-import { Badge, Button, Empty, FullText, Segmented, Tip } from "../ui/kit";
+import { Badge, Button, Empty, FullText, Reveal, Segmented, Tip } from "../ui/kit";
 
 const PAGE = 120;
 const FILTERS: { id: string; label: string; actions: string[] | null }[] = [
@@ -137,9 +137,9 @@ function Row({ d, name, open, onToggle }: { d: Decision; name?: string; open: bo
           {d.value !== undefined && <span className={`val sm${d.action === "reject" ? " struck" : ""}`} title={stated(d.value, d.fact?.member)}>{stated(d.value, d.fact?.member)}</span>}
           <span className="muted">{summary(d.reason)}</span>
         </span>
-        {open ? <ChevronDown size={15} color="var(--text-3)" /> : <ChevronRight size={15} color="var(--text-3)" />}
+        <ChevronRight size={15} color="var(--text-3)" className={`chev${open ? " open" : ""}`} />
       </button>
-      {open && (
+      <Reveal open={open}>
         <div className="activity-more">
           <p>{d.reason}</p>
           {d.effects.length > 0 && <ul className="effects">{d.effects.map((fx, i) => <li key={i}>{fx}</li>)}</ul>}
@@ -150,7 +150,7 @@ function Row({ d, name, open, onToggle }: { d: Decision; name?: string; open: bo
             {d.fact && <Button size="sm" variant="secondary" onClick={() => openFact(d.fact!)}>Open fact <ArrowUpRight size={14} /></Button>}
           </div>
         </div>
-      )}
+      </Reveal>
     </div>
   );
 }

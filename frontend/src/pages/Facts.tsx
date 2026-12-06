@@ -5,7 +5,7 @@
 //   Right:  properties: status, since, sources, the attribute's rules, what it is worked out from and feeds.
 // Selection is a filled surface, never a coloured bar down one side.
 import {
-  ArrowRightLeft, Check, ChevronDown, ChevronRight, CircleHelp, Code2, CornerDownRight, Hourglass, Layers, ListTree, Network,
+  ArrowRightLeft, Check, ChevronRight, CircleHelp, Code2, CornerDownRight, Hourglass, Layers, ListTree, Network,
   Pause, PencilLine, Play, Plus, RotateCcw, Search, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -17,7 +17,7 @@ import {
 } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { kindLabel, SourceIcon } from "../ui/brand";
-import { Badge, Button, Empty, FullText, Segmented, Tip, useToast } from "../ui/kit";
+import { Badge, Button, Empty, FullText, Reveal, Segmented, Tip, useToast } from "../ui/kit";
 import { attentionOf, Loading } from "./Overview";
 
 const refOf = (entity: string, f: { attribute: string; context: Record<string, string>; member?: string }): FactRef =>
@@ -168,7 +168,7 @@ function Navigator({ catalog, selected, initial, attention, onSelect }: {
             <section key={tid} className="nav-group">
               {grouped && (
                 <button className="nav-type" onClick={() => toggle(tid)} aria-expanded={typeOpen}>
-                  {typeOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  <ChevronRight size={14} className={`chev${typeOpen ? " open" : ""}`} />
                   <span>{typeLabel(type)}</span>
                   <span className="nav-count num">{num(subjects.length)} · {num(facts)}</span>
                 </button>
@@ -182,7 +182,7 @@ function Navigator({ catalog, selected, initial, attention, onSelect }: {
                   <div key={sid} className={`nav-subject${fold ? " folded" : ""}`}>
                     {fold ? (
                       <button className="subject-row" onClick={() => toggle(sid)} aria-expanded={subjectOpen}>
-                        {subjectOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                        <ChevronRight size={13} className={`chev${subjectOpen ? " open" : ""}`} />
                         <span className="truncate">{s.name}</span>
                         {worst && <span className={`dot ${worst}`} />}
                         <span className="nav-count num">{s.facts.length}</span>
@@ -548,15 +548,15 @@ function StepItem({ step, later, many }: { step: Step; later: boolean; many: boo
         )}
         {quote && <FullText text={quote} />}
         <button className="hx-why" onClick={() => setOpen(!open)} aria-expanded={open}>
-          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{summary(d.reason)}
+          <ChevronRight size={13} className={`chev${open ? " open" : ""}`} />{summary(d.reason)}
         </button>
-        {open && (
+        <Reveal open={open}>
           <div className="hx-more">
             <p>{d.reason}</p>
             {d.effects.length > 0 && <ul className="effects">{d.effects.map((fx, i) => <li key={i}>{fx}</li>)}</ul>}
             <div className="faint small mono">{d.rule} · {d.observation}</div>
           </div>
-        )}
+        </Reveal>
       </div>
     </div>
   );
@@ -601,9 +601,9 @@ function EvidenceList({ evidence, k, picked }: { evidence: Exhibit[]; k: number;
               <span className="chip static">{e.kind === "planned" ? "→ " : ""}{value(e.value)}</span>
               <span className="evidence-status"><Badge tone={s.tone}>{s.label}</Badge></span>
               <Tip content={when(e.recorded_at)}><span className="faint small num evidence-time">{short(e.recorded_at)}</span></Tip>
-              {expanded ? <ChevronDown size={15} color="var(--text-3)" /> : <ChevronRight size={15} color="var(--text-3)" />}
+              <ChevronRight size={15} color="var(--text-3)" className={`chev${expanded ? " open" : ""}`} />
             </button>
-            {expanded && (
+            <Reveal open={expanded}>
               <div className="evidence-more">
                 {e.text && <FullText text={e.text} />}
                 <dl className="facts-dl">
@@ -613,7 +613,7 @@ function EvidenceList({ evidence, k, picked }: { evidence: Exhibit[]; k: number;
                   <dt>Id</dt><dd className="mono">{e.observation}</dd>
                 </dl>
               </div>
-            )}
+            </Reveal>
           </div>
         );
       })}

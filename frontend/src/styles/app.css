@@ -276,8 +276,17 @@ button.chip:hover { border-color: var(--line-strong); }
 .chip.static { cursor: default; }
 .chip-ctx { color: var(--text-3); font-size: 11.5px; font-weight: 500; }
 .quote-block { margin-top: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--well); color: var(--text-2); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
-.full-text-body { white-space: pre-wrap; }
-.full-text-body:not(.open) { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.full-text-body { white-space: pre-wrap; overflow: hidden; }
+/* a long text folds to a few lines with a soft fade at the fold, and eases open to its full height */
+@supports (height: calc-size(auto, size)) {
+  .full-text-body { height: calc-size(auto, min(size, calc(var(--lines, 6) * 19px))); transition: height 320ms var(--spring-snappy); }
+  .full-text-body.open { height: auto; }
+  .full-text-body.clamped { -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 26px), transparent);
+                            mask-image: linear-gradient(180deg, #000 calc(100% - 26px), transparent); }
+}
+@supports not (height: calc-size(auto, size)) {
+  .full-text-body:not(.open) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 6); }
+}
 .full-text-toggle { display: inline-flex; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 12.5px; font-weight: 550; cursor: pointer; }
 .full-text-toggle:hover { text-decoration: underline; }
 
@@ -966,3 +975,17 @@ button.chip:hover { border-color: var(--line-strong); }
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important;
                            transition-duration: 1ms !important; }
 }
+
+/* opening and closing: height eases between nothing and the content's size on a quick spring, the content fades and
+   settles into place, and the chevron turns */
+:root { interpolate-size: allow-keywords; }
+.reveal { height: 0; opacity: 0; overflow: hidden; transition: height 260ms var(--spring-snappy), opacity 200ms ease-out; }
+.reveal.open { height: auto; opacity: 1; }
+.reveal > * { transform: translateY(-6px); transition: transform 260ms var(--spring-snappy); }
+.reveal.open > * { transform: none; }
+@starting-style {
+  .reveal.open { height: 0; opacity: 0; }
+  .reveal.open > * { transform: translateY(-6px); }
+}
+.chev { flex: none; transition: transform 260ms var(--spring-snappy); }
+.chev.open { transform: rotate(90deg); }

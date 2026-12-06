@@ -1,6 +1,6 @@
 import { Check, CircleAlert, CircleCheck, Copy, Info, X } from "lucide-react";
 import { Tooltip } from "radix-ui";
-import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { Tone } from "../lib/format";
 
 export const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
@@ -70,6 +70,21 @@ export function useCountUp(value: number, ms = 480): number {
   return shown;
 }
 
+/* ------------------------------------------------------------ reveal */
+/** Content that opens and closes smoothly: its height eases between nothing and its natural size on a quick
+ *  spring while it fades and settles into place. It stays mounted while it closes, then goes. */
+export function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  useLayoutEffect(() => { if (open) setMounted(true); }, [open]);
+  if (!mounted) return null;
+  return (
+    <div className={`reveal${open ? " open" : ""}`}
+         onTransitionEnd={(e) => { if (!open && e.target === e.currentTarget && e.propertyName === "height") setMounted(false); }}>
+      {children}
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------ full text */
 /** What a source said, whatever its length: a one-liner or a summary shows whole; a long paragraph shows its first
  *  `lines` lines and a toggle to read all of it. Line breaks in the text are kept. */
@@ -84,7 +99,8 @@ export function FullText({ text, lines = 6, quote = true }: { text: string; line
   const words = text.trim().split(/\s+/).length;
   return (
     <div className="quote-block full-text">
-      <div ref={body} className={`full-text-body${open ? " open" : ""}`} style={open ? undefined : { WebkitLineClamp: lines }}>
+      <div ref={body} className={`full-text-body${open ? " open" : ""}${long && !open ? " clamped" : ""}`}
+           style={{ "--lines": lines } as CSSProperties}>
         {quote ? `“${text}”` : text}
       </div>
       {(long || open) && (
