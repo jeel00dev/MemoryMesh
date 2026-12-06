@@ -70,8 +70,9 @@
   /* categories (sources, kinds) in a fixed order: green, yellow, red, purple, orange; a sixth folds into grey.
      Validated on #1b1b1d: every step in the lightness band, CVD ΔE >= 8.3, normal vision ΔE >= 18.9 */
   --cat-1: #10883a; --cat-2: #c29309; --cat-3: #e24a52; --cat-4: #a587f5; --cat-5: #e87b2f; --cat-other: #6b6b6b;
-  /* one green ramp for counts per day (the year grid): brighter is more */
-  --heat-0: #232326; --heat-1: #0e4429; --heat-2: #006d32; --heat-3: #26a641; --heat-4: #39d353;
+  /* one green ramp for counts per day (the year grid): brighter is more. Measured on the card (#262629): an empty
+     day stands 7 apart (OKLab ΔE ×100) as a quiet neutral, and each step 14 to 18 apart from the one before it */
+  --heat-0: #38383e; --heat-1: #1f6f40; --heat-2: #28a74f; --heat-3: #4fd577; --heat-4: #a9f0c0;
 
   /* node graph: neutral headers, a small coloured dot per kind (like file-type icons) */
   --node-body: #232326;

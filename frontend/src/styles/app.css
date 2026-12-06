@@ -582,7 +582,8 @@ button.chip:hover { border-color: var(--line-strong); }
 .val { display: inline-flex; align-items: center; height: 22px; margin-left: 6px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--well); font-size: 12.5px; font-weight: 600; vertical-align: 1px; }
 .val.sm { height: 20px; margin: 0 2px 0 8px; padding: 0 7px; font-size: 12px; vertical-align: 0; }
 .val.old, .val.struck { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--text-3); }
-.arrow { margin-left: 6px; color: var(--text-3); }
+.arrow { flex: none; margin: 0 0 0 6px; color: var(--text-3); vertical-align: -2px; }
+.chip-arrow { flex: none; margin-left: -2px; color: var(--text-2); }
 .hx-time { flex: none; color: var(--text-3); font-size: 12px; }
 .hx-source { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; color: var(--text-2); font-size: 12.5px; }
 .hx-body > .quote-block { margin-top: 8px; }

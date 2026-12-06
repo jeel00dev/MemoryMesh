@@ -5,6 +5,7 @@
 //   Right:  properties: status, since, sources, the attribute's rules, what it is worked out from and feeds.
 // Selection is a filled surface, never a coloured bar down one side.
 import {
+  ArrowRight,
   ArrowRightLeft, Check, ChevronRight, CircleHelp, Code2, CornerDownRight, Hourglass, Layers, ListTree, Network,
   Pause, PencilLine, Play, Plus, RotateCcw, Search, X,
 } from "lucide-react";
@@ -508,8 +509,8 @@ function headline(s: Step, many: boolean): ReactNode {
   const v = s.e ? show(s.e.value) : s.d.value !== undefined ? show(s.d.value) : null;
   switch (s.d.action) {
     case "record": return <>Recorded {v && <span className="val">{v}</span>}</>;
-    case "replace": return <>Changed {s.before !== undefined && <><span className="val old">{show(s.before)}</span><span className="arrow">→</span></>}{v && <span className="val">{v}</span>}</>;
-    case "modify": return <>Corrected {s.before !== undefined && s.before !== s.e?.value && <><span className="val old">{show(s.before)}</span><span className="arrow">→</span></>}{v && <span className="val">{v}</span>}</>;
+    case "replace": return <>Changed {s.before !== undefined && <><span className="val old">{show(s.before)}</span><ArrowRight size={13} strokeWidth={2.2} className="arrow" aria-label="to" /></>}{v && <span className="val">{v}</span>}</>;
+    case "modify": return <>Corrected {s.before !== undefined && s.before !== s.e?.value && <><span className="val old">{show(s.before)}</span><ArrowRight size={13} strokeWidth={2.2} className="arrow" aria-label="to" /></>}{v && <span className="val">{v}</span>}</>;
     case "corroborate": return <>Confirmed {v && <span className="val">{v}</span>}</>;
     case "coexist": return <>{s.e?.status === "plan" ? "Plan noted" : s.e?.status === "hypothetical" ? "Assessment noted" : "Kept alongside"} {v && <span className="val">{v}</span>}</>;
     case "reject": return <>Rejected {v && <span className="val struck">{v}</span>}</>;
@@ -598,7 +599,7 @@ function EvidenceList({ evidence, k, picked }: { evidence: Exhibit[]; k: number;
                 <span className="truncate" style={{ fontWeight: 550 }}>{e.source_name}</span>
                 <span className="faint small">{kindLabel(e.source_kind)} · weight {e.authority}</span>
               </span>
-              <span className="chip static">{e.kind === "planned" ? "→ " : ""}{value(e.value)}</span>
+              <span className="chip static">{e.kind === "planned" && <ArrowRight size={12} strokeWidth={2.4} className="chip-arrow" aria-label="planned:" />}{value(e.value)}</span>
               <span className="evidence-status"><Badge tone={s.tone}>{s.label}</Badge></span>
               <Tip content={when(e.recorded_at)}><span className="faint small num evidence-time">{short(e.recorded_at)}</span></Tip>
               <ChevronRight size={15} color="var(--text-3)" className={`chev${expanded ? " open" : ""}`} />
