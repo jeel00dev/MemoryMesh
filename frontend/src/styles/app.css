@@ -439,8 +439,10 @@ button.chip:hover { border-color: var(--line-strong); }
 .filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .filter-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: none; color: var(--text-2); font-size: 12.5px; font-weight: 500; transition: background var(--fast), color var(--fast); }
 .filter-chip span { color: var(--text-3); font-variant-numeric: tabular-nums; }
-.filter-chip:hover { color: var(--text); }
-.filter-chip.on { background: var(--active); color: var(--text); }
+.filter-chip { background: var(--control-light); transition: color var(--med), background var(--med), transform var(--t-snappy) var(--spring-snappy); }
+.filter-chip:hover { color: var(--text); background: var(--control-light), var(--hover); }
+.filter-chip:active { transform: scale(0.96); }
+.filter-chip.on { background: var(--glass-tint), var(--raised); box-shadow: var(--glass-specular), 0 2px 8px -3px rgba(0, 0, 0, 0.4); color: var(--text); }
 .nav-scroll { overflow: auto; padding: 4px 6px 8px; }
 .nav-group + .nav-group { margin-top: 2px; }
 .nav-type { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font-size: 12.5px; font-weight: 650; text-align: left; }
@@ -531,15 +533,25 @@ button.chip:hover { border-color: var(--line-strong); }
 .key.dot.old { background: var(--mark-neutral); }
 .key.dot.plan { background: none; box-shadow: inset 0 0 0 1.5px var(--text-3); }
 
-.tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--line); }
+/* tabs: a row of buttons in a well, the chosen one carried by the same sliding glass pill as the segmented controls */
+.tabs-bar { position: relative; padding: 12px 12px 12px; }
+.tabs-bar::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: 0; height: 1px; background: var(--line); }
+.segmented.tabs { gap: 2px; padding: 3px; background: var(--control-light), var(--well); }
 .tab {
-  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 8px; border: 0; background: none;
-  color: var(--text-3); font-size: 13.5px; font-weight: 500; transition: color var(--fast);
+  position: relative; display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px 0 14px; border: 1px solid transparent;
+  border-radius: var(--r-pill); background: none; color: var(--text-3); font-size: 13.5px; font-weight: 550;
+  transition: color var(--med), transform var(--t-snappy) var(--spring-snappy);
 }
 .tab:hover { color: var(--text); }
-.tab[data-state="active"] { color: var(--text); }
-.tab[data-state="active"]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--glow); }
-.tab .count { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--well); color: var(--text-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.tab:active { transform: scale(0.97); }
+.tab[aria-selected="true"] { color: var(--text); }
+.tabs:not(.has-pill) .tab[aria-selected="true"] { background: var(--raised); }
+.tab .count {
+  display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 7px; border-radius: var(--r-pill);
+  background: var(--hover); color: var(--text-3); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+  transition: background var(--med), color var(--med);
+}
+.tab[aria-selected="true"] .count { background: var(--accent-soft-2); color: var(--accent-text); }
 
 /* History: a connected vertical timeline (one rail, a node per decision), days as headings, newest first. */
 .history { padding: 2px 16px 12px; }

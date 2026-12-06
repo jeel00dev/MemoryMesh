@@ -8,7 +8,6 @@ import {
   ArrowRightLeft, Check, ChevronDown, ChevronRight, CircleHelp, Code2, CornerDownRight, Hourglass, Layers, ListTree, Network,
   Pause, PencilLine, Play, Plus, RotateCcw, Search, X,
 } from "lucide-react";
-import { Tabs } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, contextParam, type Answer, type Catalog, type CatalogFact, type Decision, type Exhibit, type FactRef, type History } from "../api";
 import { beliefAt, TimeChart, toneOf } from "../components/TimeChart";
@@ -18,7 +17,7 @@ import {
 } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { kindLabel, SourceIcon } from "../ui/brand";
-import { Badge, Button, Empty, FullText, Tip, useToast } from "../ui/kit";
+import { Badge, Button, Empty, FullText, Segmented, Tip, useToast } from "../ui/kit";
 import { attentionOf, Loading } from "./Overview";
 
 const refOf = (entity: string, f: { attribute: string; context: Record<string, string>; member?: string }): FactRef =>
@@ -349,20 +348,28 @@ function FactDetail({ fact }: { fact: FactRef }) {
         </section>
 
         <section className="card">
-          <Tabs.Root value={tab} onValueChange={setTab}>
-            <Tabs.List className="tabs" aria-label="Details">
-              <Tabs.Trigger className="tab" value="history">History <span className="count">{history.decisions.length}</span></Tabs.Trigger>
+          {/* tabs as a row of buttons with the sliding pill (the same control as everywhere else); arrow keys move between them */}
+          <div className="tabs-bar">
+            <Segmented label="Details" className="tabs">
+              <button type="button" role="tab" className="tab" id="tab-history" aria-controls="panel-history" aria-selected={tab === "history"}
+                      onClick={() => setTab("history")}>History <span className="count">{history.decisions.length}</span></button>
               {!history.derived && (
-                <Tabs.Trigger className="tab" value="evidence">
+                <button type="button" role="tab" className="tab" id="tab-evidence" aria-controls="panel-evidence" aria-selected={tab === "evidence"}
+                        onClick={() => setTab("evidence")}>
                   Evidence <span className="count">{atLatest ? history.evidence.length : `${known.length} of ${history.evidence.length}`}</span>
-                </Tabs.Trigger>
+                </button>
               )}
-              {trail.length > 0 && <Tabs.Trigger className="tab" value="why">Why this answer <span className="count">{trail.length}</span></Tabs.Trigger>}
-            </Tabs.List>
-            <Tabs.Content value="history"><HistoryTimeline decisions={history.decisions} evidence={history.evidence} k={k} many={!!fact.member} /></Tabs.Content>
-            {!history.derived && <Tabs.Content value="evidence"><EvidenceList evidence={history.evidence} k={k} picked={picked} /></Tabs.Content>}
-            <Tabs.Content value="why"><HistoryTimeline decisions={trail} evidence={history.evidence} k={k} many={!!fact.member} /></Tabs.Content>
-          </Tabs.Root>
+              {trail.length > 0 && (
+                <button type="button" role="tab" className="tab" id="tab-why" aria-controls="panel-why" aria-selected={tab === "why"}
+                        onClick={() => setTab("why")}>Why this answer <span className="count">{trail.length}</span></button>
+              )}
+            </Segmented>
+          </div>
+          <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+            {tab === "history" && <HistoryTimeline decisions={history.decisions} evidence={history.evidence} k={k} many={!!fact.member} />}
+            {tab === "evidence" && !history.derived && <EvidenceList evidence={history.evidence} k={k} picked={picked} />}
+            {tab === "why" && <HistoryTimeline decisions={trail} evidence={history.evidence} k={k} many={!!fact.member} />}
+          </div>
         </section>
       </div>
       <aside className="fact-side"><Properties fact={fact} history={history} answer={answer} catalog={catalog} /></aside>

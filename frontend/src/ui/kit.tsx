@@ -1,15 +1,15 @@
 import { Check, CircleAlert, CircleCheck, Copy, Info, X } from "lucide-react";
 import { Tooltip } from "radix-ui";
-import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import type { Tone } from "../lib/format";
 
 export const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 
 /* ------------------------------------------------------------ segmented */
-/** Options side by side; a glass pill slides to the chosen one (`aria-selected`) on a spring, as in Apple's
- *  segmented controls. Children are the option buttons. */
-export function Segmented({ label, className = "", children }: { label: string; className?: string; children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
+/** Where the chosen option (`aria-selected`) of a row of options sits, kept up to date as options change: for a
+ *  glass pill that slides to it. Used by Segmented and by the tab lists. */
+export function useSlidingPill<T extends HTMLElement>() {
+  const box = useRef<T>(null);
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
   useLayoutEffect(() => {
     const el = box.current;
@@ -25,9 +25,25 @@ export function Segmented({ label, className = "", children }: { label: string; 
     size.observe(el);
     return () => { watch.disconnect(); size.disconnect(); };
   }, []);
+  const node = pill ? <span className="seg-pill" aria-hidden="true" style={{ transform: `translateX(${pill.x}px)`, width: pill.w }} /> : null;
+  return [box, node] as const;
+}
+
+/** Options side by side; a glass pill slides to the chosen one (`aria-selected`) on a spring, as in Apple's
+ *  segmented controls. Children are the option buttons. */
+export function Segmented({ label, className = "", children }: { label: string; className?: string; children: ReactNode }) {
+  const [box, pill] = useSlidingPill<HTMLDivElement>();
+  // left and right arrows choose the previous or next option, as in a tab list
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const options = [...(box.current?.querySelectorAll<HTMLButtonElement>(":scope > button:not(:disabled)") ?? [])];
+    const at = options.findIndex((o) => o === document.activeElement || o.getAttribute("aria-selected") === "true");
+    const next = options[(at + (e.key === "ArrowRight" ? 1 : -1) + options.length) % options.length];
+    if (next) { e.preventDefault(); next.focus(); next.click(); }
+  };
   return (
-    <div ref={box} className={`segmented${pill ? " has-pill" : ""} ${className}`} role="tablist" aria-label={label}>
-      {pill && <span className="seg-pill" aria-hidden="true" style={{ transform: `translateX(${pill.x}px)`, width: pill.w }} />}
+    <div ref={box} className={`segmented${pill ? " has-pill" : ""} ${className}`} role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+      {pill}
       {children}
     </div>
   );
