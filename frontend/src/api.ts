@@ -87,7 +87,30 @@ export type Lineage = {
            status?: string; rule?: string; claim?: string; value?: unknown }[];
 };
 
-export type ActivityDay = { day: string; evidence: number; decisions: Record<string, number> };
+export type ActivityDay = {
+  day: string; evidence: number; decisions: Record<string, number>;
+  /** observations per source, claims per kind of subject */
+  sources?: Record<string, number>; kinds?: Record<string, number>;
+};
+
+/** The memory map: facts held now with their sources, and every other claim with the state it is in. */
+export type MapState = "planned" | "pending" | "needs_context" | "hypothetical" | "rejected" | "overruled" | "corrected"
+  | "withdrawn" | "disputed" | "past";
+export type MapFact = {
+  id: string; entity: string; attribute: string; context: Record<string, string>; member?: string;
+  status: "accepted" | "disputed"; value: unknown; alternatives: unknown[]; since: string | null;
+  sources: string[]; support: number; first_recorded: string | null; last_recorded: string | null;
+};
+export type MapItem = {
+  id: string; fact: string | null; entity: string; attribute: string; context: Record<string, string>; member?: string;
+  state: MapState; value: unknown; source: string; observation: string; recorded_at: string; valid_from: string | null;
+  reason: string; text: string; corrected_to?: string;
+};
+export type MemoryMap = {
+  sources: { id: string; name: string; kind: string; authority: number; observations: number }[];
+  subjects: { entity: string; name: string; type: string | null }[];
+  facts: MapFact[]; items: MapItem[];
+};
 
 export type LedgerPage = { decisions: Decision[]; counts: Record<string, number>; inbox: Message[] };
 
@@ -102,7 +125,9 @@ export type MemoryGraph = {
 };
 
 export type MapSpec = { frame_type: string | null; frame_by: Record<string, string[] | "prefix">; columns: string[]; shared: string[];
-                        headline: Record<string, string[]>; groups?: Record<string, string[]> };
+                        headline: Record<string, string[]>; groups?: Record<string, string[]>;
+                        /** what the map's nodes are by default: subjects, or every memory (facts and claims in other states) */
+                        nodes?: "subjects" | "memories" };
 
 export type Which = { attribute: string; value: unknown; context: Context; true_at: string; known_at: string;
                       subjects: { entity: string; context: Context; since: string }[] };
@@ -155,6 +180,7 @@ export const api = {
   graph: (m: string, o: { links?: boolean; relations?: boolean } = {}) =>
     call<MemoryGraph>(`/v1/${m}/graph?${query({ links: o.links === false ? "false" : undefined, relations: o.relations === false ? "false" : undefined })}`),
   activity: (m: string, days = 30) => call<{ days: ActivityDay[] }>(`/v1/${m}/activity?days=${days}`),
+  memoryMap: (m: string) => call<MemoryMap>(`/v1/${m}/map`),
   /** Decisions newest first: page back with `before`, filter by actions, subject or words. */
   ledger: (m: string, o: { limit?: number; before?: number; actions?: string[]; entity?: string; q?: string } = {}) =>
     call<LedgerPage>(`/v1/${m}/ledger?${query({ limit: String(o.limit ?? 60), before: o.before !== undefined ? String(o.before) : undefined,

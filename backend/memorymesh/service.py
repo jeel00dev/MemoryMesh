@@ -170,6 +170,12 @@ def _inbox_view(row: dict[str, Any]) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ service
+# What a claim that is not part of a current fact is, in the memory map's words.
+MAP_STATES = {"plan": "planned", "unverified": "pending", "rejected": "rejected", "overruled": "overruled",
+              "superseded": "corrected", "retracted": "withdrawn", "needs_scope": "needs_context",
+              "hypothetical": "hypothetical", "disputed": "disputed"}
+
+
 class MeshService:
     """The verbs over one database connection."""
 
@@ -404,16 +410,88 @@ class MeshService:
 
     # ------------------------------------------------------------- lineage
     def activity(self, tenant: str, days: int = 30) -> dict[str, Any]:
-        """Evidence received and decisions made per UTC day (by action), for the latest `days` days with any."""
+        """Per UTC day, for the latest `days` days with any: evidence received (in all and by source), decisions
+        made (by action) and claims read (by the kind of subject they are about)."""
         self._pack(tenant)
         data = self.store.activity_by_day(tenant)
         by_day: dict[str, dict[str, Any]] = {}
+
+        def day(d: Any) -> dict[str, Any]:
+            return by_day.setdefault(d.isoformat(), {"day": d.isoformat(), "evidence": 0, "decisions": {}, "sources": {},
+                                                     "kinds": {}})
         for r in data["decisions"]:
-            day = by_day.setdefault(r["day"].isoformat(), {"day": r["day"].isoformat(), "evidence": 0, "decisions": {}})
-            day["decisions"][r["action"]] = r["n"]
+            day(r["day"])["decisions"][r["action"]] = r["n"]
         for r in data["evidence"]:
-            by_day.setdefault(r["day"].isoformat(), {"day": r["day"].isoformat(), "evidence": 0, "decisions": {}})["evidence"] = r["n"]
+            d = day(r["day"])
+            d["evidence"] += r["n"]
+            d["sources"][r["source_id"]] = r["n"]
+        for r in data["kinds"]:
+            day(r["day"])["kinds"][r["type"] or "other"] = r["n"]
         return {"days": sorted(by_day.values(), key=lambda d: d["day"])[-days:]}
+
+    # ------------------------------------------------------------- the memory map
+    def memory_map(self, tenant: str) -> dict[str, Any]:
+        """Every memory as a node: the facts held now (saved or disputed), each with the sources that support it, and
+        every other claim with its state: planned, pending, needs context, hypothetical, rejected, overruled,
+        corrected, withdrawn, a side of a dispute, or a past value that held before the current one. A claim points
+        at the fact of its key when there is one; a corrected claim also at the fact its correction is about."""
+        pack = self._pack(tenant)
+        now = datetime.now(UTC)
+        entities = {e["id"]: e for e in self.store.entities(tenant)}
+        current = {(r["entity_id"], r["attribute"], r["scope_key"], r["member"]): r
+                   for r in self.store.current_beliefs_at(tenant, now) if not r["derived"]}
+        claims = self.store.map_claims(tenant)
+
+        def fid(k: tuple[str, str, str, str]) -> str:
+            return "|".join(k)
+
+        facts: dict[str, dict[str, Any]] = {}
+        for k, b in current.items():
+            facts[fid(k)] = {"id": fid(k), "entity": k[0], "attribute": k[1], "context": parse_scope_key(k[2]),
+                             **({"member": k[3]} if k[3] else {}), "status": b["status"], "value": b["value"],
+                             "alternatives": b["alternatives"], "since": b["since"], "sources": [], "support": 0,
+                             "first_recorded": None, "last_recorded": None}
+        keys_of_observation: dict[str, list[str]] = {}
+        for c in claims:
+            keys_of_observation.setdefault(c["observation_id"], []).append(
+                fid((c["entity_id"], c["attribute"], c["scope_key"], c["member"])))
+        items: list[dict[str, Any]] = []
+        for c in claims:
+            k = (c["entity_id"], c["attribute"], c["scope_key"], c["member"])
+            f = facts.get(fid(k))
+            status = c["status"]
+            if f and status in ("accepted", "corroborating") and f["status"] == "accepted" and c["value"] == f["value"]:
+                f["support"] += 1  # backs the fact as it stands: a source of it, not a node of its own
+                if c["source_id"] not in f["sources"]:
+                    f["sources"].append(c["source_id"])
+                f["first_recorded"] = f["first_recorded"] or c["recorded_at"]
+                f["last_recorded"] = c["recorded_at"]
+                continue
+            if status in ("accepted", "corroborating"):
+                state = "disputed" if f and f["status"] == "disputed" else "past"
+            else:
+                state = MAP_STATES.get(status, status)
+            if state == "disputed" and f and f["status"] == "disputed" and c["source_id"] not in f["sources"]:
+                f["sources"].append(c["source_id"])  # a side of the dispute the fact is in now
+            corrected_to = None
+            if c["superseded_by"]:
+                corrected_to = next((x for x in keys_of_observation.get(c["superseded_by"], []) if x in facts), None)
+            text = c["evidence"] or c["content"] or ""
+            items.append({
+                "id": c["id"], "fact": fid(k) if f else None, "entity": c["entity_id"], "attribute": c["attribute"],
+                "context": parse_scope_key(c["scope_key"]), **({"member": c["member"]} if c["member"] else {}),
+                "state": state, "value": c["value"], "source": c["source_id"], "observation": c["observation_id"],
+                "recorded_at": c["recorded_at"], "valid_from": c["valid_from"], "reason": c["status_reason"],
+                "text": text if len(text) <= 240 else text[:239] + "…",
+                **({"corrected_to": corrected_to} if corrected_to and corrected_to != fid(k) else {}),
+            })
+        observed = self.store.observations_per_source(tenant)
+        sources = [{"id": s["id"], "name": s["name"], "kind": s["kind"], "authority": pack.source_kinds[s["kind"]].authority,
+                    "observations": observed.get(s["id"], 0)} for s in self.store.sources(tenant)]
+        used = {f["entity"] for f in facts.values()} | {i["entity"] for i in items}
+        subjects = [{"entity": e, "name": (entities.get(e) or {}).get("name") or e, "type": (entities.get(e) or {}).get("type")}
+                    for e in sorted(used)]
+        return {"sources": sources, "subjects": subjects, "facts": list(facts.values()), "items": items}
 
     def graph(self, tenant: str, links: bool = True, relations: bool = True) -> dict[str, Any]:
         """The whole memory as a graph. `links`: how many claims each source made about each subject, by status

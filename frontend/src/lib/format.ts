@@ -50,6 +50,7 @@ const TYPES: Record<string, [string, string]> = {
   library: ["Library", "Libraries"], advisory: ["Advisory", "Advisories"], image: ["Base image", "Base images"],
   cluster: ["Cluster", "Clusters"], region: ["Region", "Regions"], flag: ["Feature flag", "Feature flags"],
   alert: ["Alert rule", "Alert rules"], incident: ["Incident", "Incidents"],
+  area: ["Area", "Areas"], model: ["Model", "Models"], project: ["Project", "Projects"], local: ["Local build", "Local builds"],
 };
 export function typeLabel(type: string | null | undefined, plural = true): string {
   if (!type) return plural ? "Other" : "Subject";

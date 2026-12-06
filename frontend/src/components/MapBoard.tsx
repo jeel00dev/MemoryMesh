@@ -1,37 +1,49 @@
-// The memory map: every subject and every link between subjects, as one node scene in the manner of a large
-// Blender node tree. Frames group subjects (by team, by namespace or by kind, as the domain pack says); nodes show a
-// subject's headline facts; noodles are the links the memory holds now (owner, API called, library in the build ...),
-// coloured by kind. Drawn on one canvas so a thousand nodes and several thousand links stay smooth:
-// far out, nodes are plain tiles and frames are labelled regions; closer in, nodes gain their text.
-// Hover traces a subject's links; click opens the inspector; search jumps to any subject; chips filter link kinds.
-import { ArrowUpRight, Maximize2, Minus, Plus, Search, X } from "lucide-react";
+// The memory map: a node scene in the manner of a large Blender node tree, drawn on one canvas so a thousand
+// nodes and their noodles stay smooth: far out, nodes are plain tiles and frames are labelled regions; closer in,
+// nodes gain their text. Two scenes use it:
+//   - subjects (MapBoard): every subject and every link between subjects; frames group subjects by team, by
+//     namespace or by kind, as the domain pack says; noodles are the links the memory holds now, coloured by kind.
+//   - memories (MemoryMap, components/MemoryMap.tsx): every fact the memory holds and every claim in another state.
+// Hover traces a node's links; click opens the inspector; search jumps to any node; chips filter what is drawn.
+import { Maximize2, Minus, Plus, Search, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import type { Catalog, CatalogFact, MemoryGraph, Relation } from "../api";
+import { ArrowUpRight } from "lucide-react";
+import type { Catalog, CatalogFact, MemoryGraph } from "../api";
 import { attr, ctx, nameOf, num, typeLabel, typeRank, value } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { Button, Tip } from "../ui/kit";
 
-type Tone = "" | "warn" | "bad";
-type MNode = { id: string; name: string; type: string; frame: string; x: number; y: number; w: number; h: number; lines: string[]; tone: Tone };
-type MFrame = { id: string; title: string; sub: string; x: number; y: number; w: number; h: number };
-type Layout = {
-  nodes: MNode[]; frames: MFrame[]; byId: Map<string, MNode>; rels: Relation[];
-  out: Map<string, Relation[]>; inn: Map<string, Relation[]>; bounds: { x: number; y: number; w: number; h: number };
+export type Tone = "" | "warn" | "bad";
+export type MNode = {
+  id: string; name: string; type: string; frame: string; x: number; y: number; w: number; h: number; lines: string[]; tone: Tone;
+  /** a CSS colour variable for the header (memory nodes, whose header is tinted) or the dot (subjects) */
+  color?: string; state?: string; label?: string; search?: string;
 };
+export type MFrame = { id: string; title: string; sub: string; x: number; y: number; w: number; h: number; tint?: string };
+export type Link = { from: string; to: string; relation: string; attribute?: string; value?: unknown; contexts?: Record<string, string>[];
+                     /** a CSS colour variable; otherwise the relation's colour */
+                     color?: string };
+export type Layout = {
+  nodes: MNode[]; frames: MFrame[]; byId: Map<string, MNode>; rels: Link[];
+  out: Map<string, Link[]>; inn: Map<string, Link[]>; bounds: { x: number; y: number; w: number; h: number };
+  /** wires drawn only while one of their ends is traced (a source's many claims) */
+  trace: Map<string, Link[]>;
+};
+export type Chip = { id: string; label: string; color: string; count: number };
 type View = { x: number; y: number; k: number };
 
-const NODE_W = 200, HEAD = 22, LINE = 14, NODE_H = HEAD + 8 + 2 * LINE + 6, COL_GAP = 40, ROW_GAP = 12;
-const FRAME_PAD = 24, FRAME_HEAD = 48, FRAME_GAP = 110, BASE_ROWS = 14;
+export const NODE_W = 200, HEAD = 22, LINE = 14, NODE_H = HEAD + 8 + 2 * LINE + 6, COL_GAP = 40, ROW_GAP = 12;
+export const FRAME_PAD = 24, FRAME_HEAD = 48, FRAME_GAP = 110, BASE_ROWS = 14;
 const DETAIL = 0.34; // below this zoom nodes are drawn as tiles, without text
 
 /* ----------------------------------------------------------------- colours */
-const TYPE_VAR: Record<string, string> = {
+export const TYPE_VAR: Record<string, string> = {
   team: "--t-yellow", person: "--t-gray", service: "--t-blue", api: "--t-teal", datastore: "--t-green", topic: "--t-lime",
   library: "--t-violet", advisory: "--t-red", image: "--t-purple", cluster: "--t-orange", region: "--t-orange", flag: "--t-pink",
   alert: "--t-amber", incident: "--t-red", campaign: "--t-orange", op: "--t-blue", bug: "--t-red", issue: "--t-violet",
   patch: "--t-green", build: "--t-amber", environment: "--t-teal", repository: "--t-gray", server: "--t-blue",
 };
-const REL_VAR: Record<string, string> = {
+export const REL_VAR: Record<string, string> = {
   ownership: "--t-gray", dependency: "--t-blue", provides: "--t-teal", data: "--t-green", supply: "--t-violet", runtime: "--t-orange",
   security: "--t-red", incident: "--t-amber", gates: "--t-pink", watches: "--t-amber", checked: "--t-slate", finding: "--t-red",
   duplicate: "--t-violet", filed: "--t-blue", fixes: "--t-green", link: "--t-gray",
@@ -41,12 +53,13 @@ const REL_LABEL: Record<string, string> = {
   security: "Vulnerable", incident: "Incidents", gates: "Flags", watches: "Alerts", checked: "Checked by", finding: "Findings",
   duplicate: "Duplicates", filed: "Filed as", fixes: "Fixes", link: "Links",
 };
-type Palette = Record<string, string>;
-function readPalette(): Palette {
+export type Palette = Record<string, string>;
+export function readPalette(): Palette {
   const css = getComputedStyle(document.documentElement);
   const v = (name: string) => css.getPropertyValue(name).trim();
   const names = ["--board", "--board-dot", "--node-body", "--node-head", "--line", "--line-strong", "--text", "--text-2", "--text-3",
-                 "--glow", "--warn", "--bad", "--frame-fill", "--frame-line", ...new Set([...Object.values(TYPE_VAR), ...Object.values(REL_VAR)])];
+                 "--glow", "--warn", "--bad", "--frame-fill", "--frame-line", "--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5",
+                 "--cat-6", "--cat-7", "--cat-8", "--cat-other", ...new Set([...Object.values(TYPE_VAR), ...Object.values(REL_VAR)])];
   return Object.fromEntries(names.map((n) => [n, v(n)]));
 }
 
@@ -81,8 +94,8 @@ export function buildLayout(catalog: Catalog, graph: MemoryGraph, flagged: Map<s
   const known = new Set(subjects.map((s) => s.entity));
   for (const s of graph.subjects) if (!known.has(s.entity)) subjects.push({ entity: s.entity, name: s.name, type: s.type, facts: [] });
   const typeOf = new Map(subjects.map((s) => [s.entity, s.type ?? ""]));
-  const rels = graph.relations.filter((r) => typeOf.has(r.from) && typeOf.has(r.to));
-  const out = new Map<string, Relation[]>(), inn = new Map<string, Relation[]>();
+  const rels: Link[] = graph.relations.filter((r) => typeOf.has(r.from) && typeOf.has(r.to));
+  const out = new Map<string, Link[]>(), inn = new Map<string, Link[]>();
   for (const r of rels) {
     out.set(r.from, [...(out.get(r.from) ?? []), r]);
     inn.set(r.to, [...(inn.get(r.to) ?? []), r]);
@@ -179,7 +192,7 @@ export function buildLayout(catalog: Catalog, graph: MemoryGraph, flagged: Map<s
   }
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const bounds = { x: 0, y: 0, w: Math.max(...frames.map((f) => f.x + f.w)), h: Math.max(...frames.map((f) => f.y + f.h)) };
-  return { nodes, frames, byId, rels, out, inn, bounds };
+  return { nodes, frames, byId, rels, out, inn, bounds, trace: new Map() };
 }
 
 /* ----------------------------------------------------------------- drawing */
@@ -192,6 +205,10 @@ function roundRect(c: CanvasRenderingContext2D, x: number, y: number, w: number,
   c.arcTo(x, y, x + w, y, r);
   c.closePath();
 }
+
+const nodeHidden = (n: MNode | undefined, hidden: Set<string>) => !n || (!!n.state && hidden.has(n.state));
+const linkHidden = (r: Link, L: Layout, hidden: Set<string>) =>
+  hidden.has(r.relation) || nodeHidden(L.byId.get(r.from), hidden) || nodeHidden(L.byId.get(r.to), hidden);
 
 function draw(canvas: HTMLCanvasElement, L: Layout, v: View, P: Palette, focusId: string | null, focus: Set<string> | null,
               selected: string | null, hidden: Set<string>) {
@@ -215,76 +232,100 @@ function draw(canvas: HTMLCanvasElement, L: Layout, v: View, P: Palette, focusId
   c.setTransform(dpr * v.k, 0, 0, dpr * v.k, dpr * v.x, dpr * v.y);
   const px = 1 / v.k; // one screen pixel in world units
 
-  // frames
+  // frames, tinted when they say what they hold (Blender's coloured frames)
   for (const f of L.frames) {
     if (!visible(f.x, f.y, f.w, f.h)) continue;
     roundRect(c, f.x, f.y, f.w, f.h, 18);
     c.fillStyle = P["--frame-fill"];
     c.fill();
+    if (f.tint) {
+      c.globalAlpha = 0.055;
+      c.fillStyle = P[f.tint];
+      c.fill();
+      c.globalAlpha = 0.32;
+      c.strokeStyle = P[f.tint];
+    } else c.strokeStyle = P["--frame-line"];
     c.lineWidth = px;
-    c.strokeStyle = P["--frame-line"];
     c.stroke();
+    c.globalAlpha = 1;
     if (v.k >= 0.22) {
+      let tx = f.x + FRAME_PAD;
+      if (f.tint) {
+        c.fillStyle = P[f.tint];
+        roundRect(c, tx, f.y + 15, 16, 16, 4);
+        c.fill();
+        tx += 26;
+      }
       c.fillStyle = P["--text"];
       c.font = `600 ${18}px "Inter Variable", Inter, system-ui, sans-serif`;
-      c.fillText(f.title, f.x + FRAME_PAD, f.y + 28);
+      c.fillText(f.title, tx, f.y + 29);
       c.fillStyle = P["--text-3"];
       c.font = `500 ${12}px "Inter Variable", Inter, system-ui, sans-serif`;
-      c.fillText(f.sub, f.x + FRAME_PAD + c.measureText(f.title).width * 1.5 + 14, f.y + 28);
+      const tw = c.measureText(f.title).width * 1.5;
+      c.fillText(clip(c, f.sub, Math.max(40, f.w - (tx - f.x) - tw - 40)), tx + tw + 14, f.y + 29);
     }
   }
 
   // noodles: quiet by kind, then the traced ones on top
-  const lit: Relation[] = [];
+  const lit: Link[] = [];
   const groups = new Map<string, Path2D>();
+  const ends = (r: Link) => {
+    const a = L.byId.get(r.from)!, b = L.byId.get(r.to)!;
+    // left to right when the target lies to the right; otherwise leave and arrive on the facing sides
+    const forward = b.x >= a.x + a.w * 0.5;
+    const x1 = forward ? a.x + a.w : a.x, x2 = forward ? b.x : b.x + b.w;
+    return { x1, y1: a.y + HEAD / 2, x2, y2: b.y + HEAD / 2, dir: forward ? 1 : -1 };
+  };
+  const curve = (p: Path2D | CanvasRenderingContext2D, r: Link) => {
+    const { x1, y1, x2, y2, dir } = ends(r);
+    const dx = Math.max(50, Math.abs(x2 - x1) * 0.45);
+    p.moveTo(x1, y1);
+    p.bezierCurveTo(x1 + dx * dir, y1, x2 - dx * dir, y2, x2, y2);
+  };
   for (const r of L.rels) {
-    if (hidden.has(r.relation)) continue;
-    const a = L.byId.get(r.from), b = L.byId.get(r.to);
-    if (!a || !b) continue;
-    const x1 = a.x + a.w, y1 = a.y + HEAD / 2, x2 = b.x, y2 = b.y + HEAD / 2;
+    if (linkHidden(r, L, hidden)) continue;
+    const { x1, y1, x2, y2 } = ends(r);
     if (Math.max(x1, x2) < vx0 - m || Math.min(x1, x2) > vx1 + m || Math.max(y1, y2) < vy0 - m || Math.min(y1, y2) > vy1 + m) continue;
     if (focusId && (r.from === focusId || r.to === focusId)) { lit.push(r); continue; }
-    let p = groups.get(r.relation);
-    if (!p) { p = new Path2D(); groups.set(r.relation, p); }
-    const dx = Math.max(60, Math.abs(x2 - x1) * 0.45);
-    p.moveTo(x1, y1);
-    p.bezierCurveTo(x1 + dx, y1, x2 - dx, y2, x2, y2);
+    const far = Math.abs(x2 - x1) + Math.abs(y2 - y1) > 1400;
+    const key = `${r.color ?? REL_VAR[r.relation] ?? "--t-gray"}${far ? "|far" : ""}`;
+    let p = groups.get(key);
+    if (!p) { p = new Path2D(); groups.set(key, p); }
+    curve(p, r);
   }
   c.lineCap = "round";
-  for (const [relation, p] of groups) {
-    c.strokeStyle = P[REL_VAR[relation] ?? "--t-gray"];
-    c.globalAlpha = focus ? 0.05 : v.k < DETAIL ? 0.16 : 0.3;
+  for (const [key, p] of groups) {
+    const far = key.endsWith("|far");
+    c.strokeStyle = P[far ? key.slice(0, -4) : key];
+    c.globalAlpha = (focus ? 0.05 : v.k < DETAIL ? 0.16 : 0.32) * (far ? 0.45 : 1);
     c.lineWidth = 1.2 * px;
     c.stroke(p);
   }
   c.globalAlpha = 1;
+  if (focusId) for (const r of L.trace.get(focusId) ?? []) if (!linkHidden(r, L, hidden)) lit.push(r);
   for (const r of lit) {
-    const a = L.byId.get(r.from)!, b = L.byId.get(r.to)!;
-    const x1 = a.x + a.w, y1 = a.y + HEAD / 2, x2 = b.x, y2 = b.y + HEAD / 2;
-    const dx = Math.max(60, Math.abs(x2 - x1) * 0.45);
     c.beginPath();
-    c.moveTo(x1, y1);
-    c.bezierCurveTo(x1 + dx, y1, x2 - dx, y2, x2, y2);
-    c.strokeStyle = P[REL_VAR[r.relation] ?? "--t-gray"];
-    c.lineWidth = 2.4 * px;
+    curve(c, r);
+    c.strokeStyle = P[r.color ?? REL_VAR[r.relation] ?? "--t-gray"];
+    c.lineWidth = 2.2 * px;
     c.stroke();
   }
 
   // nodes
   const detail = v.k >= DETAIL;
   for (const n of L.nodes) {
-    if (!visible(n.x, n.y, n.w, n.h)) continue;
+    if (!visible(n.x, n.y, n.w, n.h) || nodeHidden(n, hidden)) continue;
     const dim = !!focus && !focus.has(n.id);
-    c.globalAlpha = dim ? 0.22 : 1;
-    const kind = P[TYPE_VAR[n.type] ?? "--t-gray"];
+    const alpha = dim ? 0.2 : 1;
+    c.globalAlpha = alpha;
+    const kind = P[n.color ?? TYPE_VAR[n.type] ?? "--t-gray"];
     roundRect(c, n.x, n.y, n.w, n.h, 9);
     if (!detail) {
       c.fillStyle = P["--node-head"];
       c.fill();
       c.fillStyle = kind;
-      c.globalAlpha = (dim ? 0.22 : 1) * 0.9;
-      c.fillRect(n.x, n.y + n.h / 2 - 3, n.w, 6);
-      c.globalAlpha = dim ? 0.22 : 1;
+      if (n.state) { c.fillRect(n.x, n.y, n.w, n.h * 0.42); }  // a memory: its state, the header
+      else { c.globalAlpha = alpha * 0.9; c.fillRect(n.x, n.y + n.h / 2 - 3, n.w, 6); c.globalAlpha = alpha; }
       if (n.tone) {
         c.fillStyle = P[n.tone === "bad" ? "--bad" : "--warn"];
         c.beginPath(); c.arc(n.x + n.w - 14, n.y + 14, 9, 0, Math.PI * 2); c.fill();
@@ -298,12 +339,18 @@ function draw(canvas: HTMLCanvasElement, L: Layout, v: View, P: Palette, focusId
     c.strokeStyle = n.id === selected ? P["--glow"] : n.tone ? P[n.tone === "bad" ? "--bad" : "--warn"] : P["--line-strong"];
     if (n.id === selected) c.lineWidth = 2.5 * px;
     c.stroke();
-    // header
+    // header: neutral with a dot for subjects; tinted with the state for memories
     c.save();
     roundRect(c, n.x, n.y, n.w, n.h, 9);
     c.clip();
     c.fillStyle = P["--node-head"];
     c.fillRect(n.x, n.y, n.w, HEAD);
+    if (n.state) {
+      c.globalAlpha = alpha * 0.34;
+      c.fillStyle = kind;
+      c.fillRect(n.x, n.y, n.w, HEAD);
+      c.globalAlpha = alpha;
+    }
     c.restore();
     c.fillStyle = kind;
     c.beginPath(); c.arc(n.x + 11, n.y + HEAD / 2, 3.5, 0, Math.PI * 2); c.fill();
@@ -331,13 +378,15 @@ function draw(canvas: HTMLCanvasElement, L: Layout, v: View, P: Palette, focusId
       const sx = f.x * v.k + v.x, sy = f.y * v.k + v.y;
       if (sx > W || sy > H || sx + f.w * v.k < 0 || sy + f.h * v.k < 0) continue;
       c.font = `600 13px "Inter Variable", Inter, system-ui, sans-serif`;
-      const label = clip(c, f.title, Math.max(48, f.w * v.k - 12));
+      const label = clip(c, f.title, Math.max(96, f.w * v.k - 12));
       c.fillStyle = P["--board"];
       c.globalAlpha = 0.85;
-      c.fillRect(sx + 6, sy + 5, c.measureText(label).width + 10, 20);
+      c.fillRect(sx + 6, sy + 5, c.measureText(label).width + 10 + (f.tint ? 14 : 0), 20);
       c.globalAlpha = 1;
+      let tx = sx + 11;
+      if (f.tint) { c.fillStyle = P[f.tint]; c.fillRect(tx, sy + 10, 9, 9); tx += 14; }
       c.fillStyle = P["--text"];
-      c.fillText(label, sx + 11, sy + 19);
+      c.fillText(label, tx, sy + 19);
     }
   }
 }
@@ -352,30 +401,31 @@ function clip(c: CanvasRenderingContext2D, text: string, width: number): string 
   return `${text.slice(0, lo)}…`;
 }
 
-/* ----------------------------------------------------------------- the board */
-export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpenLineage }: {
-  catalog: Catalog; graph: MemoryGraph; flagged: Map<string, Tone>; toolbar: ReactNode;
-  onOpenFacts: (entity: string) => void; onOpenLineage: (entity: string) => void;
+/* ----------------------------------------------------------------- the scene */
+/** The canvas, its controls and its overlays, for any layout. `inspector` renders the selected node's panel. */
+export function NodeScene({ layout: L, toolbar, chips, hidden, onToggle, inspector, tip, noun, onOpen }: {
+  layout: Layout; toolbar: ReactNode; chips: Chip[]; hidden: Set<string>; onToggle: (id: string) => void;
+  inspector: (node: MNode, close: () => void, focusOn: (id: string) => void) => ReactNode;
+  tip: (node: MNode) => ReactNode; noun: string; onOpen: (node: MNode) => void;
 }) {
   const { theme } = useMesh();
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const mini = useRef<HTMLCanvasElement>(null);
-  const L = useMemo(() => buildLayout(catalog, graph, flagged), [catalog, graph, flagged]);
   const view = useRef<View>({ x: 0, y: 0, k: 0.1 });
   const palette = useRef<Palette>({});
   const hover = useRef<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [zoom, setZoom] = useState(0.1);
-  const [tip, setTip] = useState<{ x: number; y: number; n: MNode } | null>(null);
+  const [tipAt, setTip] = useState<{ x: number; y: number; n: MNode } | null>(null);
   const frame = useRef(0);
 
   const focusSet = useCallback((id: string | null) => {
     if (!id) return null;
     const s = new Set([id]);
-    for (const r of L.out.get(id) ?? []) if (!hidden.has(r.relation)) s.add(r.to);
-    for (const r of L.inn.get(id) ?? []) if (!hidden.has(r.relation)) s.add(r.from);
+    for (const r of L.out.get(id) ?? []) if (!linkHidden(r, L, hidden)) s.add(r.to);
+    for (const r of L.inn.get(id) ?? []) if (!linkHidden(r, L, hidden)) s.add(r.from);
+    for (const r of L.trace.get(id) ?? []) if (!linkHidden(r, L, hidden)) { s.add(r.from); s.add(r.to); }
     return s;
   }, [L, hidden]);
 
@@ -390,6 +440,8 @@ export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpen
       setZoom(view.current.k);
     });
   }, [L, selected, hidden, focusSet]);
+  const latest = useRef(render);
+  latest.current = render;
 
   const drawMini = () => {
     const cv = mini.current, main = canvas.current;
@@ -403,9 +455,14 @@ export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpen
     const s = Math.min((W - 12) / L.bounds.w, (H - 12) / L.bounds.h);
     const ox = (W - L.bounds.w * s) / 2, oy = (H - L.bounds.h * s) / 2;
     const P = palette.current;
-    c.fillStyle = P["--frame-fill"];
-    c.strokeStyle = P["--frame-line"];
-    for (const f of L.frames) { c.fillRect(ox + f.x * s, oy + f.y * s, f.w * s, f.h * s); c.strokeRect(ox + f.x * s, oy + f.y * s, f.w * s, f.h * s); }
+    for (const f of L.frames) {
+      c.fillStyle = P["--frame-fill"];
+      c.strokeStyle = f.tint ? P[f.tint] : P["--frame-line"];
+      c.globalAlpha = f.tint ? 0.5 : 1;
+      c.fillRect(ox + f.x * s, oy + f.y * s, f.w * s, f.h * s);
+      c.strokeRect(ox + f.x * s, oy + f.y * s, f.w * s, f.h * s);
+      c.globalAlpha = 1;
+    }
     for (const n of L.nodes) {
       if (!n.tone) continue;
       c.fillStyle = P[n.tone === "bad" ? "--bad" : "--warn"];
@@ -433,7 +490,7 @@ export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpen
     const step = (now: number) => {
       const t = Math.min(1, (now - start) / 380), e = 1 - (1 - t) ** 3;
       view.current = { x: from.x + (target.x - from.x) * e, y: from.y + (target.y - from.y) * e, k: from.k + (target.k - from.k) * e };
-      render();
+      latest.current();
       if (t < 1) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
@@ -461,7 +518,7 @@ export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpen
     return () => ro.disconnect();
   }, [render]);
   useEffect(() => { palette.current = readPalette(); render(); }, [theme, render]);
-  useEffect(() => { document.fonts?.ready.then(() => render()); fit(); }, [L]);
+  useEffect(() => { setSelected(null); document.fonts?.ready.then(() => render()); fit(); }, [L]);
   useEffect(() => { render(); }, [selected, hidden, render]);
 
   // wheel zoom around the pointer
@@ -491,7 +548,7 @@ export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpen
   const nodeAt = (wx: number, wy: number) => {
     for (let i = L.nodes.length - 1; i >= 0; i--) {
       const n = L.nodes[i];
-      if (wx >= n.x && wx <= n.x + n.w && wy >= n.y && wy <= n.y + n.h) return n;
+      if (wx >= n.x && wx <= n.x + n.w && wy >= n.y && wy <= n.y + n.h && !nodeHidden(n, hidden)) return n;
     }
     return null;
   };
@@ -532,7 +589,7 @@ export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpen
   const onDouble = (e: MouseEvent<HTMLCanvasElement>) => {
     const w = toWorld(e);
     const n = nodeAt(w.x, w.y);
-    if (n) { onOpenLineage(n.id); return; }
+    if (n) { onOpen(n); return; }
     const f = frameAt(w.x, w.y) ?? L.frames.find((x) => w.x >= x.x && w.x <= x.x + x.w && w.y >= x.y && w.y <= x.y + x.h);
     const el = wrap.current;
     if (f && el) {
@@ -571,36 +628,25 @@ export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpen
     const k = Math.max(view.current.k, 0.4);
     animateTo({ k, x: el.clientWidth / 2 - wx * k, y: el.clientHeight / 2 - wy * k });
   };
-
-  const kinds = useMemo(() => {
-    const count = new Map<string, number>();
-    for (const r of L.rels) count.set(r.relation, (count.get(r.relation) ?? 0) + 1);
-    return [...count.entries()].sort((a, b) => b[1] - a[1]);
-  }, [L]);
-  const toggle = (k: string) => setHidden((h) => { const n = new Set(h); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const shown = L.nodes.filter((n) => !nodeHidden(n, hidden)).length;
 
   return (
-    <div ref={wrap} className="map-wrap" tabIndex={0} onKeyDown={onKey} aria-label={`Memory map: ${num(L.nodes.length)} subjects in ${L.frames.length} frames, ${num(L.rels.length)} links. Search to open a subject.`}>
-      <canvas ref={canvas} className="map-canvas" role="img" aria-label="Map of subjects and their links"
+    <div ref={wrap} className="map-wrap" tabIndex={0} onKeyDown={onKey}
+         aria-label={`Memory map: ${num(L.nodes.length)} ${noun} in ${L.frames.length} frames, ${num(L.rels.length)} links. Search to open one.`}>
+      <canvas ref={canvas} className="map-canvas" role="img" aria-label={`Map of ${noun} and their links`}
               onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => { hover.current = null; setTip(null); render(); }}
               onDoubleClick={onDouble} />
       <div className="board-float top-left map-top" onPointerDown={(e) => e.stopPropagation()}>
         {toolbar}
-        <MapSearch layout={L} onPick={(id) => focusOn(id)} />
+        <MapSearch layout={L} noun={noun} hidden={hidden} onPick={(id) => focusOn(id)} />
       </div>
       {selected && L.byId.get(selected) && (
         <div className="board-float top-right" onPointerDown={(e) => e.stopPropagation()}>
-          <MapInspector node={L.byId.get(selected)!} catalog={catalog} layout={L} onClose={() => setSelected(null)} onFocus={(id) => focusOn(id)}
-                        onOpenFacts={onOpenFacts} onOpenLineage={onOpenLineage} />
+          {inspector(L.byId.get(selected)!, () => setSelected(null), (id) => focusOn(id))}
         </div>
       )}
-      {tip && !drag.current && (
-        <div className="chart-tip map-tip" style={{ left: tip.x + 16, top: tip.y + 14 }}>
-          <div className="map-tip-title">{tip.n.name}</div>
-          <div className="faint small">{typeLabel(tip.n.type, false)} · {L.frames.find((f) => f.id === tip.n.frame)?.title}</div>
-          {tip.n.lines.map((l, i) => <div key={i} className="small">{l}</div>)}
-          <div className="faint small">{(L.out.get(tip.n.id) ?? []).length} links out · {(L.inn.get(tip.n.id) ?? []).length} in</div>
-        </div>
+      {tipAt && !drag.current && (
+        <div className="chart-tip map-tip" style={{ left: tipAt.x + 16, top: tipAt.y + 14 }}>{tip(tipAt.n)}</div>
       )}
       <div className="board-float bottom-left map-bottom" onPointerDown={(e) => e.stopPropagation()}>
         <div className="zoom">
@@ -610,12 +656,12 @@ export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpen
           <span className="zoom-sep" />
           <Tip content="Fit everything (0)"><button onClick={fit} aria-label="Fit to view"><Maximize2 size={14} /></button></Tip>
           <span className="zoom-sep" />
-          <span className="zoom-note">{num(L.nodes.length)} subjects · {num(L.rels.length)} links · {L.frames.length} frames</span>
+          <span className="zoom-note">{num(shown)}{shown !== L.nodes.length ? ` of ${num(L.nodes.length)}` : ""} {noun} · {num(L.rels.length)} links · {L.frames.length} frames</span>
         </div>
         <div className="map-filters">
-          {kinds.map(([k, n]) => (
-            <button key={k} className={`map-chip${hidden.has(k) ? " off" : ""}`} onClick={() => toggle(k)} aria-pressed={!hidden.has(k)}>
-              <i style={{ background: `var(${REL_VAR[k] ?? "--t-gray"})` }} />{REL_LABEL[k] ?? k}<span className="num">{num(n)}</span>
+          {chips.map((k) => (
+            <button key={k.id} className={`map-chip${hidden.has(k.id) ? " off" : ""}`} onClick={() => onToggle(k.id)} aria-pressed={!hidden.has(k.id)}>
+              <i style={{ background: `var(${k.color})` }} />{k.label}<span className="num">{num(k.count)}</span>
             </button>
           ))}
         </div>
@@ -627,19 +673,51 @@ export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpen
   );
 }
 
-function MapSearch({ layout, onPick }: { layout: Layout; onPick: (id: string) => void }) {
+/* ----------------------------------------------------------------- the subject map */
+export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpenLineage }: {
+  catalog: Catalog; graph: MemoryGraph; flagged: Map<string, Tone>; toolbar: ReactNode;
+  onOpenFacts: (entity: string) => void; onOpenLineage: (entity: string) => void;
+}) {
+  const L = useMemo(() => buildLayout(catalog, graph, flagged), [catalog, graph, flagged]);
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const chips = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const r of L.rels) count.set(r.relation, (count.get(r.relation) ?? 0) + 1);
+    return [...count.entries()].sort((a, b) => b[1] - a[1])
+      .map(([k, n]) => ({ id: k, label: REL_LABEL[k] ?? k, color: REL_VAR[k] ?? "--t-gray", count: n }));
+  }, [L]);
+  const toggle = (k: string) => setHidden((h) => { const n = new Set(h); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  return (
+    <NodeScene layout={L} toolbar={toolbar} chips={chips} hidden={hidden} onToggle={toggle} noun="subjects"
+               onOpen={(n) => onOpenLineage(n.id)}
+               inspector={(node, close, focusOn) => (
+                 <MapInspector node={node} catalog={catalog} layout={L} onClose={close} onFocus={focusOn}
+                               onOpenFacts={onOpenFacts} onOpenLineage={onOpenLineage} />
+               )}
+               tip={(n) => (
+                 <>
+                   <div className="map-tip-title">{n.name}</div>
+                   <div className="faint small">{typeLabel(n.type, false)} · {L.frames.find((f) => f.id === n.frame)?.title}</div>
+                   {n.lines.map((l, i) => <div key={i} className="small">{l}</div>)}
+                   <div className="faint small">{(L.out.get(n.id) ?? []).length} links out · {(L.inn.get(n.id) ?? []).length} in</div>
+                 </>
+               )} />
+  );
+}
+
+function MapSearch({ layout, noun, hidden, onPick }: { layout: Layout; noun: string; hidden: Set<string>; onPick: (id: string) => void }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const hits = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return [];
-    return layout.nodes.filter((n) => words.every((w) => `${n.id} ${n.name} ${n.type}`.toLowerCase().includes(w))).slice(0, 8);
-  }, [layout, q]);
+    return layout.nodes.filter((n) => !nodeHidden(n, hidden) && words.every((w) => (n.search ?? `${n.id} ${n.name} ${n.type}`).toLowerCase().includes(w))).slice(0, 8);
+  }, [layout, q, hidden]);
   return (
     <div className="map-search">
       <div className="search">
         <Search size={15} />
-        <input className="input" value={q} placeholder={`Find any of ${num(layout.nodes.length)} subjects`} aria-label="Find a subject"
+        <input className="input" value={q} placeholder={`Find any of ${num(layout.nodes.length)} ${noun}`} aria-label={`Find one of the ${noun}`}
                onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)}
                onKeyDown={(e) => { if (e.key === "Enter" && hits[0]) { onPick(hits[0].id); setOpen(false); } if (e.key === "Escape") setOpen(false); }} />
       </div>
@@ -647,8 +725,8 @@ function MapSearch({ layout, onPick }: { layout: Layout; onPick: (id: string) =>
         <div className="map-results">
           {hits.map((n) => (
             <button key={n.id} className="menu-item" onClick={() => { onPick(n.id); setOpen(false); }}>
-              <span className="map-dot" style={{ background: `var(${TYPE_VAR[n.type] ?? "--t-gray"})` }} />
-              <span className="truncate">{n.name}</span><span className="picker-type">{typeLabel(n.type, false)}</span>
+              <span className="map-dot" style={{ background: `var(${n.color ?? TYPE_VAR[n.type] ?? "--t-gray"})` }} />
+              <span className="truncate">{n.name}</span><span className="picker-type">{n.label ?? typeLabel(n.type, false)}</span>
             </button>
           ))}
         </div>
@@ -677,9 +755,9 @@ function MapInspector({ node, catalog, layout, onClose, onFocus, onOpenFacts, on
     .slice(0, 9);
   const shown = (f: CatalogFact) => f.status === "disputed" ? f.alternatives.map(value).join(" / ") : f.status === "unknown" ? "—"
     : f.attribute.endsWith(".cost") && typeof f.value === "number" ? `$${num(f.value)}` : value(f.value);
-  const group = (list: Relation[], key: "to" | "from") => {
-    const by = new Map<string, Relation[]>();
-    for (const r of list) by.set(r.attribute, [...(by.get(r.attribute) ?? []), r]);
+  const group = (list: Link[], key: "to" | "from") => {
+    const by = new Map<string, Link[]>();
+    for (const r of list) by.set(r.attribute ?? r.relation, [...(by.get(r.attribute ?? r.relation) ?? []), r]);
     return [...by.entries()].map(([a, rs]) => ({ attribute: a, items: rs.map((r) => ({ id: r[key], value: r.value })) }));
   };
   const outs = group(layout.out.get(node.id) ?? [], "to");

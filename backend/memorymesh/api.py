@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEMOS = {
     "fleet": ROOT / "scenarios" / "fleet-week.yaml",  # one week of on-call memory for ten servers
     "pytorch": ROOT / "scenarios" / "pytorch-bughunt.yaml",  # eight days of a real bug hunt in PyTorch
-    "platform": ROOT / "scenarios" / "platform-month.yaml",  # four weeks of a 12-team product engineering organisation
+    "llamacpp": ROOT / "scenarios" / "llamacpp-year.yaml",  # a year of llama.cpp development, from its git history
 }
 DEMO = DEMOS["fleet"]
 
@@ -138,8 +138,9 @@ def create_app(dsn: str | None = None, packs_dir: Path | None = None, ui_dir: Pa
 
     @app.post("/v1/memories/{tenant}/demo", tags=["admin"], dependencies=guard)
     def load_demo(m: Mesh, tenant: str, scenario: str | None = None) -> dict[str, Any]:
-        """Replace `tenant` with a demo: `fleet` (one week of on-call memory for ten servers, the default) or
-        `pytorch` (eight days of a real bug hunt in PyTorch). By default the memory's name picks the demo."""
+        """Replace `tenant` with a demo: `fleet` (one week of on-call memory for ten servers, the default), `pytorch`
+        (eight days of a real bug hunt in PyTorch) or `llamacpp` (a year of llama.cpp development). By default the
+        memory's name picks the demo."""
         name = scenario or (tenant if tenant in DEMOS else "fleet")
         if name not in DEMOS:
             raise MeshError("unknown_demo", f"no demo named {name!r}", f"Demos: {', '.join(DEMOS)}.", 404)
@@ -183,9 +184,16 @@ def create_app(dsn: str | None = None, packs_dir: Path | None = None, ui_dir: Pa
         return m.catalog(tenant)
 
     @app.get("/v1/{tenant}/activity", tags=["memory"], dependencies=guard)
-    def activity(m: Mesh, tenant: str, days: Annotated[int, Query(ge=1, le=366)] = 30) -> dict:
-        """Evidence received and decisions made per day, by action: the overview's activity chart."""
+    def activity(m: Mesh, tenant: str, days: Annotated[int, Query(ge=1, le=800)] = 30) -> dict:
+        """Per day: evidence received (by source), decisions made (by action), claims read (by kind of subject).
+        The overview's month chart and its year of days."""
         return m.activity(tenant, days)
+
+    @app.get("/v1/{tenant}/map", tags=["memory"], dependencies=guard)
+    def memory_map(m: Mesh, tenant: str) -> dict:
+        """Every memory as a node: the facts held now with their sources, and every other claim with its state
+        (planned, pending, needs context, hypothetical, rejected, overruled, corrected, withdrawn, disputed, past)."""
+        return m.memory_map(tenant)
 
     @app.get("/v1/{tenant}/graph", tags=["memory"], dependencies=guard)
     def graph(m: Mesh, tenant: str, links: bool = True, relations: bool = True) -> dict:

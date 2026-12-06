@@ -1,0 +1,108 @@
+# Domain pack: the memory an agent keeps while following an open-source project's development.
+# Built for the llama.cpp demo (scenarios/llamacpp-year.yaml); nothing in it is specific to llama.cpp.
+# Authority is 0-100; thresholds are per attribute (docs/architecture.md#authority-policy).
+pack: oss
+version: "2026-12-06.1"
+description: >
+  What lands in an open-source project and what people say about it: backend and server features, model
+  support, releases, benchmarks, the local build. Merged commits, CI, benchmarks and the local machine
+  outrank release notes, which outrank pull requests and issues; chat and stale documentation rarely decide.
+
+source_kinds:
+  local_build:   {authority: 95, description: "The local checkout and its build: files on this machine"}
+  git_history:   {authority: 90, description: "Merged commits and reverts on the main branch"}
+  benchmark:     {authority: 90, description: "llama-bench runs"}
+  release_notes: {authority: 85, description: "Release notes of each tagged build"}
+  pull_requests: {authority: 75, description: "Open pull requests: what is coming"}
+  issue_tracker: {authority: 60, description: "Issues opened by users"}
+  chat:          {authority: 30, description: "Discord and Reddit"}
+  docs:          {authority: 20, description: "Documentation pages, often behind the code"}
+
+attributes:
+  area.supports:
+    label: Supports
+    description: Operations, data types and features an area of the code supports (several at once)
+    entity_type: area
+    cardinality: many
+    min_authority: 40
+    establish_min: 60     # one issue report can set a feature; two that disagree are a dispute
+    change_min: 80        # only a commit or the release notes change one
+    conflict_window_seconds: 3600
+  model.support:
+    label: Support
+    description: Whether llama.cpp runs this model architecture
+    entity_type: model
+    min_authority: 40
+    establish_min: 75
+    change_min: 80
+  model.multimodal:
+    label: Multimodal
+    description: Image or audio input through libmtmd
+    entity_type: model
+    min_authority: 40
+    establish_min: 75
+    change_min: 80
+  model.convert:
+    label: Conversion
+    description: Whether convert_hf_to_gguf.py converts this architecture
+    entity_type: model
+    min_authority: 40
+    establish_min: 75
+    change_min: 80
+  project.latest_release:
+    label: Latest release
+    description: The newest tagged build
+    entity_type: project
+    min_authority: 40
+    establish_min: 80
+    change_min: 80
+  server.default_port:
+    label: Default port
+    description: The port llama-server listens on by default
+    entity_type: area
+    min_authority: 40
+    establish_min: 75
+    change_min: 80
+  bench.tokens_per_s:
+    label: Tokens per second
+    description: Generation speed for one model on one backend
+    entity_type: project
+    value_type: number
+    scope_dims: [backend, model]
+    required_scope: [backend, model]
+    min_authority: 40
+    establish_min: 85
+    change_min: 85
+    conflict_window_seconds: 7200
+  local.binary:
+    label: Built
+    description: When a binary in the local build was last compiled
+    entity_type: local
+    scope_dims: [binary]
+    required_scope: [binary]
+    min_authority: 50
+    establish_min: 90
+    change_min: 90
+  local.commit:
+    label: Checked out at
+    description: The commit the local checkout is at
+    entity_type: local
+    min_authority: 50
+    establish_min: 90
+    change_min: 90
+
+map:
+  frame_type: area
+  frame_by: {model: prefix}
+  nodes: memories
+  columns: [area, model, project, local]
+  shared: [project, local]
+  groups: {"Releases, benchmarks and the local build": [project, local]}
+  headline:
+    area: [server.default_port]
+    model: [model.support, model.multimodal]
+    project: [project.latest_release]
+    local: [local.commit]
+
+extraction:
+  entity_hint: the backend, model or area exactly as written, for example "vulkan" or "Qwen3.8-Flash-Next"

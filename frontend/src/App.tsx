@@ -195,7 +195,7 @@ function FirstRun() {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const [connect, setConnect] = useState(false);
-  const load = async (name: "fleet" | "pytorch" | "platform") => {
+  const load = async (name: "fleet" | "pytorch" | "llamacpp") => {
     setBusy(name);
     try {
       await api.loadDemo(name);
@@ -211,10 +211,10 @@ function FirstRun() {
       <div className={`first-run${connect ? " wide" : ""}`}>
         <Mark size={48} />
         <h1>Memory that knows what changed, and when</h1>
-        <p>Explore a month in a 13-team engineering organisation, eight days of a real bug hunt in PyTorch, or a week of fleet
-           operations; or connect an agent and start remembering.</p>
+        <p>Explore a year of llama.cpp development, eight days of a real bug hunt in PyTorch, or a week of fleet operations;
+           or connect an agent and start remembering.</p>
         <div className="row" style={{ justifyContent: "center", flexWrap: "wrap" }}>
-          <Button variant="primary" onClick={() => load("platform")} disabled={!!busy}>{busy === "platform" ? "Loading 13,000 claims (about 90 s)…" : "Load the platform demo"}</Button>
+          <Button variant="primary" onClick={() => load("llamacpp")} disabled={!!busy}>{busy === "llamacpp" ? "Loading a year of llama.cpp…" : "Load the llama.cpp year"}</Button>
           <Button variant="secondary" onClick={() => load("pytorch")} disabled={!!busy}>{busy === "pytorch" ? "Loading 4,700 claims…" : "Load the PyTorch bug hunt"}</Button>
           <Button variant="secondary" onClick={() => load("fleet")} disabled={!!busy}>{busy === "fleet" ? "Loading…" : "Load the fleet demo"}</Button>
           {!connect && <Button variant="ghost" onClick={() => setConnect(true)}>Connect an agent</Button>}

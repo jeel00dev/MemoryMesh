@@ -1,13 +1,14 @@
 // Overview: what holds, what changed, what needs a person — in reading order.
 //   1. Four tiles with one anatomy (label, number, note, a sparkline of the same days): the F-pattern's first line.
-//   2. One full-width chart of decisions per day; hover a segment for its count and its share of that day.
-//   3. Two equal cards: what needs attention, what changed last.
-//   4. Two equal cards: where knowledge comes from, what it is about.
+//   2. A month of days, one bar each, stacked by source, outcome or kind of subject; hover a segment for that day's stack.
+//   3. The year: lifetime numbers and streaks over one square per day. Clicking a day shows its month in the chart.
+//   4. Two equal cards: what needs attention, what changed last.
+//   5. Two equal cards: where knowledge comes from, what it is about.
 // Colour carries meaning only where something needs a person (amber, red); everything else stays neutral.
-import { ArrowRight, ChevronRight, CircleHelp, Flag, GitCommitVertical, Hourglass, TriangleAlert } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, Flag, GitCommitVertical, Hourglass, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type ActivityDay, type Catalog, type Decision, type FactRef, type MemoryGraph } from "../api";
-import { ACTION, attr, compact, ctx, dayOf, ms, num, short, stated, typeLabel, typeRank, value, when, type Tone } from "../lib/format";
+import { ACTION, attr, compact, ctx, ms, num, short, stated, typeLabel, typeRank, value, when, type Tone } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { kindLabel, SourceIcon } from "../ui/brand";
 import { Empty, pressable, Tip } from "../ui/kit";
@@ -22,7 +23,7 @@ export const SERIES = [
 const sumOf = (d: ActivityDay, actions: readonly string[]) => actions.reduce((n, a) => n + (d.decisions[a] ?? 0), 0);
 
 /* ------------------------------------------------------------- attention */
-export type Attention = { id: string; tone: Tone; icon: typeof Flag; kind: string; title: string; detail: string; meta: string; fact?: FactRef; quote?: string | null };
+export type Attention = { id: string; tone: Tone; icon: typeof Flag; kind: string; title: string; detail: string; meta: string; fact?: FactRef; quote?: string | null; t?: string | null };
 
 /** Everything that waits for a person: disputes, open questions, unverified reports, and conclusions that raise a flag. */
 export function attentionOf(catalog: Catalog): Attention[] {
@@ -30,31 +31,33 @@ export function attentionOf(catalog: Catalog): Attention[] {
   const names = new Map(catalog.subjects.map((s) => [s.entity, s.name]));
   for (const q of catalog.questions) {
     questions.push({ id: `q-${q.claim}`, tone: "warn", icon: CircleHelp, kind: "Question", title: `${names.get(q.entity) ?? q.entity} · ${attr(q.attribute)}`,
-                     detail: `Says “${value(q.value)}”. ${q.question}`, quote: q.text, meta: short(q.recorded_at) });
+                     detail: `Says “${value(q.value)}”. ${q.question}`, quote: q.text, meta: short(q.recorded_at), t: q.recorded_at });
   }
   const specs = new Map(catalog.attributes.map((a) => [a.name, a]));
   for (const s of catalog.subjects) {
     for (const f of s.facts) {
       const ref = { entity: s.entity, attribute: f.attribute, context: f.context, ...(f.member ? { member: f.member } : {}) };
-      const where = Object.keys(f.context).length ? ` · ${ctx(f.context)}` : "";
+      const where = `${Object.keys(f.context).length ? ` · ${ctx(f.context)}` : ""}${f.member ? ` · ${f.member}` : ""}`;
+      const id = `${s.entity}-${f.attribute}-${ctx(f.context)}-${f.member ?? ""}`;
       if (f.status === "disputed") {
-        disputes.push({ id: `d-${s.entity}-${f.attribute}-${ctx(f.context)}`, tone: "bad", icon: TriangleAlert, kind: "Dispute",
-                        title: `${s.name} · ${attr(f.attribute)}${where}`, detail: `Sources disagree: ${f.alternatives.map(value).join(" or ")}`,
-                        meta: short(f.last_recorded), fact: ref });
+        disputes.push({ id: `d-${id}`, tone: "bad", icon: TriangleAlert, kind: "Dispute", title: `${s.name} · ${attr(f.attribute)}${where}`,
+                        detail: f.member ? "Sources of equal weight disagree on whether it holds" : `Sources disagree: ${f.alternatives.map(value).join(" or ")}`,
+                        meta: short(f.last_recorded), fact: ref, t: f.last_recorded });
       } else if (f.status === "unknown" && f.pending === "unverified") {
-        unverified.push({ id: `u-${s.entity}-${f.attribute}-${ctx(f.context)}`, tone: "warn", icon: Hourglass, kind: "Unverified",
+        unverified.push({ id: `u-${id}`, tone: "warn", icon: Hourglass, kind: "Unverified",
                           title: `${s.name} · ${attr(f.attribute)}${where}`, detail: "Only weak evidence: nothing strong enough has confirmed it",
-                          meta: short(f.last_recorded), fact: ref });
+                          meta: short(f.last_recorded), fact: ref, t: f.last_recorded });
       } else if (f.derived && f.value === true) {
         const premise = specs.get(f.attribute)?.derived_from[0];
         const basis = premise && s.facts.find((p) => p.attribute === premise && ctx(p.context) === ctx(f.context));
-        flags.push({ id: `f-${s.entity}-${f.attribute}-${ctx(f.context)}`, tone: "warn", icon: Flag, kind: "Flag",
+        flags.push({ id: `f-${id}`, tone: "warn", icon: Flag, kind: "Flag",
                      title: `${s.name}${where}`, detail: `${attr(f.attribute)}${basis ? `: ${value(basis.value)}` : ""}`,
-                     meta: f.since ? short(f.since) : "", fact: ref });
+                     meta: f.since ? short(f.since) : "", fact: ref, t: f.since });
       }
     }
   }
-  return [...disputes, ...questions, ...unverified, ...flags];
+  const newest = (a: Attention, b: Attention) => (b.t ?? "").localeCompare(a.t ?? "");
+  return [...disputes.sort(newest), ...questions.sort(newest), ...unverified.sort(newest), ...flags.sort(newest)];
 }
 
 /* ------------------------------------------------------------------ page */
@@ -64,10 +67,12 @@ export function OverviewPage() {
   const [graph, setGraph] = useState<MemoryGraph | null>(null);
   const memory = route.memory;
 
+  const [month, setMonth] = useState<string | null>(null);
   useEffect(() => {
     if (!memory) return;
     let live = true;
-    api.activity(memory, 60).then((r) => live && setDays(r.days)).catch(() => live && setDays([]));
+    setMonth(null);
+    api.activity(memory, 800).then((r) => live && setDays(r.days)).catch(() => live && setDays([]));
     api.graph(memory, { relations: false }).then((g) => live && setGraph(g)).catch(() => live && setGraph(null));
     return () => { live = false; };
   }, [memory, version]);
@@ -75,11 +80,18 @@ export function OverviewPage() {
   const items = useMemo(() => (catalog ? attentionOf(catalog) : []), [catalog]);
   const series = useMemo(() => calendar(days ?? []), [days]);
   if (!catalog || !days) return <Loading />;
+  // months from the first with evidence to this one; the chart opens on the latest with any
+  const thisMonth = monthOf(new Date().toISOString());
+  const first = days.length ? monthOf(days[0].day) : thisMonth;
+  const latest = days.filter(active).at(-1)?.day;
+  const shown = month ?? (latest ? monthOf(latest) : thisMonth);
+  const last = shown > thisMonth ? shown : thisMonth;
 
   return (
     <div className="overview">
       <Tiles catalog={catalog} series={series} attention={items} graph={graph} />
-      <ActivityCard series={series} />
+      <MonthCard days={days} sources={graph?.sources ?? catalog.sources} month={shown} first={first} last={last} onMonth={setMonth} />
+      <YearCard days={days} graph={graph} month={shown} onMonth={setMonth} />
       <div className="ov-pair">
         <AttentionCard items={items} />
         <ChangesCard decisions={decisions} catalog={catalog} />
@@ -172,124 +184,331 @@ function niceStep(max: number) {
 const roundTop = (x: number, y: number, w: number, h: number, r: number) =>
   `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`;
 
-type Seg = { series: (typeof SERIES)[number]; n: number; y0: number; y1: number };
+const DAY_MS = 86400000;
+const MONTH = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+const MON = new Intl.DateTimeFormat("en-GB", { month: "short", timeZone: "UTC" });
+const LONG_DAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const DAY_MON = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const keyOf = (t: number) => new Date(t).toISOString().slice(0, 10);
+const tOf = (key: string) => Date.parse(`${key}T00:00:00Z`);
+export const monthOf = (key: string) => key.slice(0, 7);
+const monthName = (month: string) => MONTH.format(tOf(`${month}-01`));
+export function shiftMonth(month: string, by: number) {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
+}
+function daysIn(month: string): string[] {
+  const [y, m] = month.split("-").map(Number);
+  const n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return Array.from({ length: n }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
+}
+const active = (d: ActivityDay) => d.evidence > 0 || Object.keys(d.decisions).length > 0;
 
-function ActivityCard({ series }: { series: { t: number; day: ActivityDay }[] }) {
-  const wrap = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(900);
-  const [hover, setHover] = useState<{ i: number; id: string } | null>(null);
+/* A series of the month chart. Colours follow the series, never its rank: a source keeps its slot in every month. */
+type Dim = "sources" | "outcome" | "kinds";
+type Series = { id: string; label: string; color: string; of: (d: ActivityDay) => number; parts?: (d: ActivityDay) => [string, number][] };
+const CAT = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5", "--cat-6", "--cat-7", "--cat-8"];
+const DIMS: { id: Dim; label: string; unit: string }[] = [
+  { id: "sources", label: "Sources", unit: "pieces of evidence" },
+  { id: "outcome", label: "Outcome", unit: "decisions" },
+  { id: "kinds", label: "Subjects", unit: "claims" },
+];
+
+function seriesFor(dim: Dim, days: ActivityDay[], sources: { id: string; name: string }[]): Series[] {
+  if (dim === "outcome") {
+    return SERIES.map((x) => ({
+      id: x.id, label: x.label, color: x.color, of: (d: ActivityDay) => sumOf(d, x.actions),
+      parts: (d: ActivityDay) => x.actions.filter((a) => d.decisions[a]).map((a) => [ACTION[a]?.label ?? a, d.decisions[a]] as [string, number]),
+    }));
+  }
+  const field = dim === "sources" ? "sources" : "kinds";
+  const totals = new Map<string, number>();
+  for (const d of days) for (const [k, n] of Object.entries(d[field] ?? {})) totals.set(k, (totals.get(k) ?? 0) + n);
+  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
+  const label = (k: string) => (dim === "sources" ? sources.find((s) => s.id === k)?.name ?? k : typeLabel(k));
+  // eight hues at most; a ninth series and beyond share grey (named when it is one)
+  const named = ranked.slice(0, 8), rest = ranked.slice(8);
+  const out: Series[] = named.map((k, i) => ({ id: k, label: label(k), color: `var(${CAT[i]})`, of: (d: ActivityDay) => d[field]?.[k] ?? 0 }));
+  if (rest.length) {
+    out.push({
+      id: "other", label: rest.length === 1 ? label(rest[0]) : `${rest.length} others`, color: "var(--cat-other)",
+      of: (d: ActivityDay) => rest.reduce((n, k) => n + (d[field]?.[k] ?? 0), 0),
+      parts: rest.length > 1 ? (d: ActivityDay) => rest.filter((k) => d[field]?.[k]).map((k) => [label(k), d[field]![k]] as [string, number]) : undefined,
+    });
+  }
+  return out;
+}
+
+function useWidth(initial: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(initial);
   useEffect(() => {
-    const el = wrap.current;
+    const el = ref.current;
     if (!el) return;
     const ro = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  return [ref, width] as const;
+}
 
-  const H = 248, top = 24, bottom = 30, left = 44, right = 12;
-  const plotH = H - top - bottom, plotW = Math.max(160, width - left - right);
-  const totals = series.map((s) => SERIES.reduce((n, x) => n + sumOf(s.day, x.actions), 0));
-  // One day far above the rest (an initial import) would flatten every other day: it is drawn broken, with its true total.
+/** One bar per day of a calendar month, close together, stacked by source, by outcome or by kind of subject.
+ *  Hover a segment: that day's whole stack, the hovered series first among equals. */
+function MonthCard({ days, sources, month, first, last, onMonth }: {
+  days: ActivityDay[]; sources: { id: string; name: string }[]; month: string; first: string; last: string; onMonth: (m: string) => void;
+}) {
+  const [wrap, width] = useWidth(900);
+  const [dim, setDim] = useState<Dim>("sources");
+  const [hover, setHover] = useState<{ i: number; id: string } | null>(null);
+  const series = useMemo(() => seriesFor(dim, days, sources), [dim, days, sources]);
+  const byDay = useMemo(() => new Map(days.map((d) => [d.day, d])), [days]);
+  const keys = daysIn(month);
+  const rows = keys.map((k) => byDay.get(k) ?? { day: k, evidence: 0, decisions: {} });
+  const values = rows.map((d) => series.map((x) => x.of(d)));
+  const totals = values.map((v) => v.reduce((a, b) => a + b, 0));
+  const monthTotal = totals.reduce((a, b) => a + b, 0);
+  const unit = DIMS.find((x) => x.id === dim)!.unit;
+
+  const H = 264, top = 16, bottom = 28, left = 40, right = 4;
+  const plotH = H - top - bottom, plotW = Math.max(200, width - left - right);
+  // One day far above the rest (an import) would flatten every other: it is drawn broken, with its true total.
   const ranked = [...totals].sort((a, b) => b - a);
-  const ceiling = ranked.length > 3 && ranked[0] > 3 * ranked[1] ? ranked[1] * 1.3 : Infinity;
-  const step = niceStep(Math.min(Math.max(...totals, 1), ceiling));
-  const max = Math.ceil(Math.min(Math.max(...totals, 1), ceiling) / step) * step;
+  const ceiling = ranked[1] > 0 && ranked[0] > 3 * ranked[1] ? ranked[1] * 1.3 : Infinity;
+  const peak = Math.min(Math.max(...totals, 1), ceiling);
+  const step = niceStep(peak);
+  const max = Math.ceil(peak / step) * step;
   const y = (v: number) => top + plotH - (v / max) * plotH;
-  const slot = plotW / Math.max(1, series.length);
-  const barW = Math.min(28, slot * 0.5);
   const ticks: number[] = [];
   for (let v = 0; v <= max; v += step) ticks.push(v);
-  const all = SERIES.map((x) => ({ ...x, total: series.reduce((n, s) => n + sumOf(s.day, x.actions), 0) }));
+  const slot = plotW / keys.length;
+  const gap = 2;
+  const barW = Math.max(2, slot - gap);
+  const x0 = (i: number) => left + i * slot + gap / 2;
 
-  // Stack bottom-up; every segment keeps at least 2px so a single decision stays visible and hoverable.
-  // A broken bar keeps its proportions but stops just under the top of the plot.
-  const bars = series.map((s, i) => {
+  // stacked bottom-up in series order; a segment keeps 3px so one claim stays visible and hoverable
+  const bars = rows.map((_, i) => {
     let acc = top + plotH;
-    const segs: Seg[] = [];
     const squeeze = totals[i] > max ? (plotH - 6) / ((totals[i] / max) * plotH) : 1;
-    for (const x of SERIES) {
-      const n = sumOf(s.day, x.actions);
-      if (!n) continue;
-      const h = Math.max(2, (n / max) * plotH * squeeze);
-      segs.push({ series: x, n, y0: acc, y1: acc - h });
+    const segs: { s: Series; n: number; y0: number; y1: number }[] = [];
+    series.forEach((x, j) => {
+      const n = values[i][j];
+      if (!n) return;
+      const h = Math.max(3, (n / max) * plotH * squeeze);
+      segs.push({ s: x, n, y0: acc, y1: acc - h });
       acc -= h;
-    }
+    });
     return segs;
   });
-  const cx = (i: number) => left + slot * i + slot / 2;
-  const seg = hover ? bars[hover.i].find((g) => g.series.id === hover.id) : undefined;
-  const tip = hover && seg ? { seg, day: series[hover.i], total: totals[hover.i] } : null;
+  const legend = series.map((x, j) => ({ ...x, total: values.reduce((n, v) => n + v[j], 0) }))
+    .sort((a, b) => b.total - a.total);
+  const busiest = totals.indexOf(Math.max(...totals));
+  const labelEvery = slot >= 22 ? 1 : slot >= 12 ? 2 : 5;
+  const today = keyOf(Date.now());
+
+  const tip = hover ? (() => {
+    const i = hover.i;
+    const stack = [...bars[i]].reverse();
+    const right = x0(i) + barW + 12;
+    const side = right + 280 > width ? x0(i) - 12 - 272 : right;
+    const seg = bars[i].find((g) => g.s.id === hover.id);
+    const mid = seg ? (seg.y0 + seg.y1) / 2 : top + plotH / 2;
+    return { i, stack, left: Math.max(4, side), top: Math.max(4, Math.min(mid - 60, H - 40 - stack.length * 20)) };
+  })() : null;
 
   return (
-    <section className="card chart-card">
+    <section className="card chart-card month-card">
       <div className="card-head">
         <h2>Activity</h2>
-        <span className="sub">decisions per day</span>
+        <span className="sub"><b className="num">{num(monthTotal)}</b> {unit} in {monthName(month)}
+          {totals[busiest] > 0 && <> · busiest {DAY_MON.format(tOf(keys[busiest]))} with {num(totals[busiest])}</>}</span>
         <div className="grow" />
-        <div className="legend-inline">
-          {all.map((s) => <span key={s.id}><i style={{ background: s.color }} />{s.label}<b className="num">{compact(s.total)}</b></span>)}
+        <div className="segmented" role="tablist" aria-label="Stack the bars by">
+          {DIMS.map((d) => (
+            <button key={d.id} role="tab" aria-selected={dim === d.id} onClick={() => { setDim(d.id); setHover(null); }}>{d.label}</button>
+          ))}
+        </div>
+        <div className="month-step" aria-label="Month">
+          <button className="icon-btn" disabled={month <= first} onClick={() => onMonth(shiftMonth(month, -1))} aria-label="Previous month"><ChevronLeft size={16} /></button>
+          <span className="month-name num">{monthName(month)}</span>
+          <button className="icon-btn" disabled={month >= last} onClick={() => onMonth(shiftMonth(month, 1))} aria-label="Next month"><ChevronRight size={16} /></button>
         </div>
       </div>
       <div ref={wrap} className="activity-chart" onMouseLeave={() => setHover(null)}>
-        {series.length === 0 ? <Empty icon={<ChevronRight size={18} />} title="No activity yet" /> : (
-          <svg width={width} height={H} role="group"
-               aria-label={`Decisions per day over ${series.length} days, ${num(totals.reduce((a, b) => a + b, 0))} in all`}>
-            {ticks.map((v) => (
-              <g key={v}>
-                <line x1={left} x2={left + plotW} y1={y(v)} y2={y(v)} className="grid" />
-                <text x={left - 10} y={y(v) + 4} textAnchor="end" className="axis">{compact(v)}</text>
-              </g>
-            ))}
-            {series.map((s, i) => (
-              <g key={s.t}>
-                {bars[i].map((g, j) => {
-                  const topmost = j === bars[i].length - 1;
-                  const on = hover?.i === i && hover.id === g.series.id;
-                  const h = g.y0 - g.y1;
-                  const label = `${g.series.label}, ${dayOf(s.t)}: ${num(g.n)} of ${num(totals[i])} (${Math.round((g.n / totals[i]) * 100)}%)`;
-                  return (
-                    <g key={g.series.id} className={`seg${hover && !on ? " dim" : ""}`} fill={g.series.color} tabIndex={0} role="img" aria-label={label}
-                       onPointerEnter={() => setHover({ i, id: g.series.id })} onFocus={() => setHover({ i, id: g.series.id })} onBlur={() => setHover(null)}>
-                      {/* a target a little larger than the mark, so thin segments are easy to hit */}
-                      <rect x={cx(i) - barW / 2 - 6} y={Math.min(g.y1, g.y0 - 8)} width={barW + 12} height={Math.max(8, h)} fill="transparent" />
-                      {topmost
-                        ? <path d={roundTop(cx(i) - barW / 2, g.y1, barW, h, Math.min(4, h / 2))} />
-                        : <rect x={cx(i) - barW / 2} y={g.y1 + 2} width={barW} height={Math.max(1, h - 2)} />}
-                    </g>
-                  );
-                })}
-                {totals[i] > max && (
-                  <g className="bar-break" aria-hidden="true">
-                    <path d={`M${cx(i) - barW / 2 - 3},${top + 22} l${barW + 6},-6 M${cx(i) - barW / 2 - 3},${top + 28} l${barW + 6},-6`} />
+        <svg width={width} height={H} role="group" aria-label={`${num(monthTotal)} ${unit} over the ${keys.length} days of ${monthName(month)}, by ${DIMS.find((d) => d.id === dim)!.label.toLowerCase()}`}>
+          {ticks.map((v) => (
+            <g key={v}>
+              <line x1={left} x2={left + plotW} y1={y(v)} y2={y(v)} className="grid" />
+              <text x={left - 10} y={y(v) + 4} textAnchor="end" className="axis">{compact(v)}</text>
+            </g>
+          ))}
+          {rows.map((d, i) => (
+            <g key={d.day}>
+              {totals[i] === 0 && keys[i] <= today && <rect x={x0(i)} y={top + plotH - 2} width={barW} height={2} rx={1} className="bar-empty" />}
+              {bars[i].map((g, j) => {
+                const topmost = j === bars[i].length - 1;
+                const on = hover?.i === i && hover.id === g.s.id;
+                const h = g.y0 - g.y1;
+                return (
+                  <g key={g.s.id} className={`seg${hover && !on ? " dim" : ""}`} fill={g.s.color} tabIndex={0} role="img"
+                     aria-label={`${g.s.label}, ${LONG_DAY.format(tOf(d.day))}: ${num(g.n)} of ${num(totals[i])}`}
+                     onPointerEnter={() => setHover({ i, id: g.s.id })} onFocus={() => setHover({ i, id: g.s.id })} onBlur={() => setHover(null)}>
+                    <rect x={x0(i) - gap / 2} y={Math.min(g.y1, g.y0 - 8)} width={slot} height={Math.max(8, h)} fill="transparent" />
+                    {topmost
+                      ? <path d={roundTop(x0(i), g.y1, barW, h, Math.min(4, h / 2, barW / 2))} />
+                      : <rect x={x0(i)} y={g.y1 + 2} width={barW} height={Math.max(1, h - 2)} />}
                   </g>
-                )}
-                {totals[i] > 0 && <text x={cx(i)} y={(bars[i].at(-1)?.y1 ?? y(totals[i])) - 8} textAnchor="middle" className="bar-total">{compact(totals[i])}</text>}
-                {(series.length <= 12 || i % Math.ceil(series.length / 12) === 0) && (
-                  <text x={cx(i)} y={H - 9} textAnchor="middle" className="axis">{dayOf(s.t).replace(/ \w+$/, "")}</text>
-                )}
-              </g>
-            ))}
-          </svg>
-        )}
-        {tip && hover && (() => {
-          // beside the bar, on whichever side has room; vertically centred on the segment, inside the plot
-          const right = cx(hover.i) + barW / 2 + 12;
-          const left = right + 270 > width ? cx(hover.i) - barW / 2 - 12 - 262 : right;
-          const mid = (tip.seg.y0 + tip.seg.y1) / 2;
-          return (
-            <div className="chart-tip activity-tip" role="status" style={{ left: Math.max(4, left), top: Math.max(4, Math.min(mid - 48, H - 104)) }}>
-              <div className="tip-head"><i style={{ background: tip.seg.series.color }} />{tip.seg.series.label}<span className="tip-day">{dayOf(tip.day.t)}</span></div>
-              <div className="tip-big num">{num(tip.seg.n)}<span className="tip-share">{Math.round((tip.seg.n / tip.total) * 100)}% of the day's {num(tip.total)}</span></div>
-              <div className="tip-actions">
-                {tip.seg.series.actions.filter((a) => tip.day.day.decisions[a]).map((a) => (
-                  <span key={a}>{ACTION[a]?.label ?? a}<b className="num">{num(tip.day.day.decisions[a])}</b></span>
-                ))}
-              </div>
+                );
+              })}
+              {totals[i] > max && (
+                <path className="bar-break" aria-hidden="true" d={`M${x0(i) - 2},${top + 22} l${barW + 4},-6 M${x0(i) - 2},${top + 28} l${barW + 4},-6`} />
+              )}
+              {(i % labelEvery === 0) && (
+                <text x={x0(i) + barW / 2} y={H - 9} textAnchor="middle" className={`axis${keys[i] === today ? " today" : ""}`}>
+                  {i === 0 ? `${MON.format(tOf(d.day))} 1` : Number(d.day.slice(8))}
+                </text>
+              )}
+            </g>
+          ))}
+        </svg>
+        {tip && (
+          <div className="chart-tip activity-tip" role="status" style={{ left: tip.left, top: tip.top }}>
+            <div className="tip-head">{LONG_DAY.format(tOf(rows[tip.i].day))}</div>
+            <div className="tip-big num">{num(totals[tip.i])}<span className="tip-share">{unit}</span></div>
+            <div className="tip-rows">
+              {tip.stack.map((g) => (
+                <div key={g.s.id} className={`tip-row${g.s.id === hover!.id ? " on" : ""}`}>
+                  <i style={{ background: g.s.color }} /><span className="truncate">{g.s.label}</span>
+                  <b className="num">{num(g.n)}</b><span className="tip-pct num">{Math.round((g.n / totals[tip.i]) * 100)}%</span>
+                  {g.s.id === hover!.id && g.s.parts && g.s.parts(rows[tip.i]).length > 0 && (
+                    <span className="tip-parts">{g.s.parts(rows[tip.i]).map(([k, n]) => `${k} ${num(n)}`).join(" · ")}</span>
+                  )}
+                </div>
+              ))}
             </div>
-          );
-        })()}
+          </div>
+        )}
+      </div>
+      <div className="month-legend" role="list" aria-label="Series">
+        {legend.map((x) => (
+          <div key={x.id} role="listitem" className={`month-legend-item${x.total ? "" : " zero"}`}>
+            <i style={{ background: x.color }} />
+            <span className="truncate">{x.label}</span>
+            <b className="num">{num(x.total)}</b>
+            <span className="faint num">{monthTotal ? `${Math.round((x.total / monthTotal) * 100)}%` : "—"}</span>
+          </div>
+        ))}
       </div>
     </section>
+  );
+}
+
+/* ---------------------------------------------------------------- the year */
+type Streak = { length: number; from: string; to: string };
+function streaks(days: ActivityDay[], today: string): { current: Streak; longest: Streak; lastActive: string | null } {
+  const on = days.filter(active).map((d) => d.day).sort();
+  let longest: Streak = { length: 0, from: "", to: "" };
+  let run: Streak = { length: 0, from: "", to: "" };
+  let prev: string | null = null;
+  for (const k of on) {
+    run = prev && tOf(k) - tOf(prev) === DAY_MS ? { ...run, length: run.length + 1, to: k } : { length: 1, from: k, to: k };
+    if (run.length > longest.length) longest = run;
+    prev = k;
+  }
+  const lastActive = on.at(-1) ?? null;
+  // a streak is current while its last day is today or yesterday
+  const current = lastActive && tOf(today) - tOf(lastActive) <= DAY_MS ? run : { length: 0, from: "", to: "" };
+  return { current, longest, lastActive };
+}
+
+/** A year of days, one square each (weeks left to right, Sunday on top), with the memory's lifetime numbers above it.
+ *  Click a day to show its month in the chart above. */
+function YearCard({ days, graph, month, onMonth }: { days: ActivityDay[]; graph: MemoryGraph | null; month: string; onMonth: (m: string) => void }) {
+  const [wrap, width] = useWidth(900);
+  const [hover, setHover] = useState<{ key: string; n: number; x: number; y: number } | null>(null);
+  const today = keyOf(Date.now());
+  const byDay = useMemo(() => new Map(days.map((d) => [d.day, d.evidence])), [days]);
+  const lastDay = days.filter(active).at(-1)?.day ?? today;
+  // end with this week while the memory was fed within the year; otherwise with its last active week
+  const end = tOf(today) - tOf(lastDay) > 300 * DAY_MS ? tOf(lastDay) : tOf(today);
+  const weeks = 53;
+  const lastSaturday = end + (6 - new Date(end).getUTCDay()) * DAY_MS;
+  const start = lastSaturday - (weeks * 7 - 1) * DAY_MS;
+  const counts = [...byDay.values()].filter((n) => n > 0).sort((a, b) => a - b);
+  const q = (p: number) => counts[Math.min(counts.length - 1, Math.floor(p * counts.length))] ?? 0;
+  const cuts = [q(0.25), q(0.5), q(0.75)];
+  const level = (n: number) => (n <= 0 ? 0 : n <= cuts[0] ? 1 : n <= cuts[1] ? 2 : n <= cuts[2] ? 3 : 4);
+
+  const lifetime = days.reduce((n, d) => n + d.evidence, 0);
+  const peak = days.reduce((b, d) => (d.evidence > b.evidence ? d : b), { day: "", evidence: 0, decisions: {} } as ActivityDay);
+  const { current, longest, lastActive } = streaks(days, today);
+  const discussed = useMemo(() => {
+    if (!graph) return null;
+    const per = new Map<string, number>();
+    for (const l of graph.links) per.set(l.entity, (per.get(l.entity) ?? 0) + l.claims);
+    const [entity, claims] = [...per.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
+    return entity ? { name: graph.subjects.find((s) => s.entity === entity)?.name ?? entity, claims } : null;
+  }, [graph]);
+  const span = (s: Streak) => (s.length > 1 ? `${DAY_MON.format(tOf(s.from))} – ${DAY_MON.format(tOf(s.to))}` : s.from ? DAY_MON.format(tOf(s.from)) : "");
+
+  const labelW = 30, gap = 3;
+  const cell = Math.max(8, Math.min(20, Math.floor((width - labelW - (weeks - 1) * gap) / weeks)));
+  const gridW = labelW + weeks * (cell + gap) - gap, gridH = 18 + 7 * (cell + gap) - gap;
+  const columns = Array.from({ length: weeks }, (_, c) => Array.from({ length: 7 }, (_, r) => start + (c * 7 + r) * DAY_MS));
+  const months: { c: number; label: string }[] = [];
+  columns.forEach((col, c) => {
+    const firstOfMonth = col.find((t) => new Date(t).getUTCDate() === 1);
+    if (firstOfMonth !== undefined && (!months.length || c - months[months.length - 1].c >= 3)) months.push({ c, label: MON.format(firstOfMonth) });
+  });
+
+  return (
+    <section className="card year-card">
+      <div className="year-stats">
+        <Stat label="Lifetime evidence" value={num(lifetime)} note={`${num(days.filter(active).length)} active days`} />
+        <Stat label="Busiest day" value={num(peak.evidence)} note={peak.day ? LONG_DAY.format(tOf(peak.day)) : "—"} />
+        <Stat label="Most discussed" value={discussed ? discussed.name : "—"} note={discussed ? `${num(discussed.claims)} claims` : ""} text />
+        <Stat label="Current streak" value={`${num(current.length)} day${current.length === 1 ? "" : "s"}`}
+              note={current.length ? `since ${DAY_MON.format(tOf(current.from))}` : lastActive ? `last active ${DAY_MON.format(tOf(lastActive))}` : "nothing yet"} />
+        <Stat label="Longest streak" value={`${num(longest.length)} day${longest.length === 1 ? "" : "s"}`} note={span(longest)} />
+      </div>
+      <div ref={wrap} className="year-grid" onMouseLeave={() => setHover(null)}>
+        <svg width={gridW} height={gridH} role="img" aria-label={`Evidence per day over the ${weeks} weeks to ${LONG_DAY.format(end)}`}>
+          {months.map((m) => <text key={m.c} x={labelW + m.c * (cell + gap)} y={11} className="axis">{m.label}</text>)}
+          {["Mon", "Wed", "Fri"].map((d, i) => <text key={d} x={0} y={18 + (1 + i * 2) * (cell + gap) + cell - 2} className="axis">{d}</text>)}
+          {columns.map((col, c) => col.map((t, r) => {
+            if (t > end) return null;
+            const key = keyOf(t), n = byDay.get(key) ?? 0;
+            const x = labelW + c * (cell + gap), yy = 18 + r * (cell + gap);
+            return (
+              <rect key={key} x={x} y={yy} width={cell} height={cell} rx={2.5}
+                    className={`heat l${level(n)}${monthOf(key) === month ? " in-month" : ""}${hover?.key === key ? " on" : ""}`}
+                    onPointerEnter={() => setHover({ key, n, x, y: yy })} onClick={() => onMonth(monthOf(key))} />
+            );
+          }))}
+        </svg>
+        {hover && (
+          <div className="chart-tip heat-tip" role="status" style={{ left: Math.max(0, Math.min(hover.x - 40, gridW - 240)), top: hover.y + cell + 22 }}>
+            <b className="num">{hover.n ? num(hover.n) : "No"}</b> {hover.n === 1 ? "piece" : "pieces"} of evidence · {LONG_DAY.format(tOf(hover.key))}
+          </div>
+        )}
+      </div>
+      <div className="year-foot">
+        <span className="faint">Click a day to see its month above</span>
+        <div className="grow" />
+        <span className="faint">Less</span>
+        {[0, 1, 2, 3, 4].map((l) => <i key={l} className={`heat-key l${l}`} />)}
+        <span className="faint">More</span>
+      </div>
+    </section>
+  );
+}
+
+function Stat({ label, value: v, note, text }: { label: string; value: string; note: string; text?: boolean }) {
+  return (
+    <div className="stat">
+      <div className="stat-label">{label}</div>
+      <div className={`stat-value${text ? " text" : " num"} truncate`}>{v}</div>
+      <div className="stat-note truncate">{note}</div>
+    </div>
   );
 }
 

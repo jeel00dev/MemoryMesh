@@ -7,6 +7,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import type { Belief, Exhibit, History } from "../api";
 import { dayOf, dayStart, ms, STATUS, value, when } from "../lib/format";
 
+const MONTH = new Intl.DateTimeFormat("en-GB", { month: "short", timeZone: "UTC" });
+
 const H = 184;
 const PAD_L = 12;
 const PAD_R = 12;
@@ -148,7 +150,15 @@ export function TimeChart({ history, t, k, latest, onChange, onPick }: Props) {
 
   const days: number[] = [];
   for (let d = start; d <= end; d += DAY) days.push(d);
-  const every = Math.max(1, Math.ceil(days.length / Math.max(1, plotW / 84)));
+  // beyond two months, one line per month (labelled with its name, and the year in January) instead of one per day
+  const long = days.length > 62;
+  const marks = long ? days.filter((d) => new Date(d).getUTCDate() === 1) : days;
+  const every = Math.max(1, Math.ceil(marks.length / Math.max(1, plotW / (long ? 64 : 84))));
+  const tick = (d: number) => {
+    if (!long) return dayOf(d).replace(/ \w+$/, "");
+    const t = new Date(d);
+    return t.getUTCMonth() === 0 ? String(t.getUTCFullYear()) : MONTH.format(t);
+  };
 
   return (
     <div ref={wrap} style={{ position: "relative" }}>
@@ -162,12 +172,12 @@ export function TimeChart({ history, t, k, latest, onChange, onPick }: Props) {
           </linearGradient>
         </defs>
 
-        {/* day grid */}
-        {days.map((d, i) => (
+        {/* day grid (month grid for long histories) */}
+        {marks.map((d, i) => (
           <g key={d}>
             <line x1={x(d)} x2={x(d)} y1={LANE_A.top - 4} y2={LANE_B.bottom + 8} stroke="var(--line)" />
             {i % every === 0 && d < end && (
-              <text className="tick" x={x(d) + 4} y={AXIS_Y}>{dayOf(d).replace(/ \w+$/, "")}</text>
+              <text className="tick" x={x(d) + 4} y={AXIS_Y}>{tick(d)}</text>
             )}
           </g>
         ))}

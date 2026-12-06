@@ -346,9 +346,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--memory", default="fleet", help="memory (tenant) the tools work on")
     p.set_defaults(func=cmd_mcp)
 
-    p = sub.add_parser("demo", help="load a demo: fleet (one week of on-call memory) or pytorch (a real bug hunt)")
+    p = sub.add_parser("demo", help="load a demo: llamacpp (a year of llama.cpp), pytorch (a real bug hunt) or fleet (a week on call)")
     p.add_argument("--memory", default="fleet")
-    p.add_argument("--scenario", choices=["fleet", "pytorch", "platform"], help="default: the memory's name, else fleet")
+    p.add_argument("--scenario", choices=["fleet", "pytorch", "llamacpp"], help="default: the memory's name, else fleet")
     p.set_defaults(func=cmd_demo)
 
     p = sub.add_parser("init", help="create the database schema")

@@ -103,6 +103,36 @@ def test_activity_counts_evidence_and_decisions_per_day(client):
     assert len(client.get(f"/v1/{MEMORY}/activity", params={"days": 2}).json()["days"]) == 2
 
 
+def test_activity_breaks_each_day_down_by_source_and_by_kind_of_subject(client):
+    days = client.get(f"/v1/{MEMORY}/activity", params={"days": 400}).json()["days"]
+    counts = client.get(f"/v1/{MEMORY}/catalog").json()["counts"]
+    assert all(sum(d["sources"].values()) == d["evidence"] for d in days)
+    assert sum(sum(d["kinds"].values()) for d in days) == counts["claims"]
+    assert days[0]["sources"] == {"chat": 1, "inventory": 1, "tickets": 2} and days[0]["kinds"] == {"server": 16}
+
+
+def test_map_holds_each_fact_once_and_every_other_claim_with_its_state(client):
+    m = client.get(f"/v1/{MEMORY}/map").json()
+    counts = client.get(f"/v1/{MEMORY}/catalog").json()["counts"]
+    # every claim either backs a fact held now or is a node of its own
+    assert sum(f["support"] for f in m["facts"]) + len(m["items"]) == counts["claims"]
+    assert sum(s["observations"] for s in m["sources"]) == counts["observations"]
+    facts = {f["id"]: f for f in m["facts"]}
+    items = {(i["entity"], i["source"], i["state"]): i for i in m["items"]}
+    # the receipt its source amended is corrected; the value the upgrade replaced is past; a plan stays a plan
+    assert items[("pay-api-01", "deploy", "corrected")]["fact"] in facts
+    assert items[("pay-api-01", "inventory", "past")]["value"] == "3.10"
+    assert items[("pay-api-01", "tickets", "planned")]["value"] == "3.12"
+    assert ("batch-01", "deploy", "withdrawn") in items and ("edge-02", "wiki", "rejected") in items
+    # a report that leaves out the environment waits for it, and belongs to no fact yet
+    assert items[("edge-01", "chat", "needs_context")]["fact"] is None
+    # the probes disagreed until a receipt settled it: both sides point at the fact, which the receipt alone backs now
+    sides = [i for i in m["items"] if i["entity"] == "search-01" and i["state"] == "disputed"]
+    assert {i["value"] for i in sides} == {"3.11", "3.12"} and len({i["fact"] for i in sides}) == 1
+    settled = facts[sides[0]["fact"]]
+    assert settled["status"] == "accepted" and settled["value"] == "3.12" and settled["sources"] == ["deploy"]
+
+
 def test_graph_links_sources_to_subjects_by_status(client):
     g = client.get(f"/v1/{MEMORY}/graph").json()
     assert len(g["subjects"]) == 10 and {s["id"] for s in g["sources"]} >= {"deploy", "probe-eu1", "wiki"}
@@ -211,29 +241,25 @@ def test_demo_endpoint_names_its_demos(client):
 
 
 def test_graph_relations_follow_references_members_and_scope_references(client):
-    name = "api-platform"
-    created = client.post("/v1/memories", json={"tenant": name, "domain": "platform", "replace": True, "sources": {
-        "catalog": {"kind": "service_catalog"}, "sbom": {"kind": "sbom_scanner"}, "traces": {"kind": "tracing"}}})
+    name = "api-codebase-relations"
+    created = client.post("/v1/memories", json={"tenant": name, "domain": "codebase", "replace": True, "sources": {
+        "tracker": {"kind": "issue_tracker"}, "fuzz": {"kind": "fuzzer"}, "notes": {"kind": "agent_notes"}}})
     assert created.status_code == 200, created.text
-    client.post(f"/v1/{name}/remember", json={"source": "catalog", "facts": [
-        {"entity": "checkout", "attribute": "team.channel", "value": "#team-checkout"},
-        {"entity": "checkout-api", "attribute": "service.owner", "value": "checkout"},
-        {"entity": "cart", "attribute": "service.owner", "value": "checkout"},
-        {"entity": "cart.v2", "attribute": "api.provider", "value": "cart"}]})
-    client.post(f"/v1/{name}/remember", json={"source": "traces", "facts": [
-        {"entity": "checkout-api", "attribute": "service.consumes_api", "value": "cart.v2"}]})
-    client.post(f"/v1/{name}/remember", json={"source": "sbom", "facts": [
-        {"entity": "requests", "attribute": "library.ecosystem", "value": "PyPI"},
-        {"entity": "checkout-api", "attribute": "service.library", "value": "2.33.1", "context": {"library": "requests"}}]})
+    client.post(f"/v1/{name}/remember", json={"source": "tracker", "facts": [
+        {"entity": "#101", "attribute": "issue.state", "value": "open"},
+        {"entity": "bug-1", "attribute": "bug.issue", "value": "#101"}]})
+    client.post(f"/v1/{name}/remember", json={"source": "fuzz", "facts": [
+        {"entity": "cmp-a", "attribute": "campaign.state", "value": "finished"},
+        {"entity": "cmp-a", "attribute": "campaign.findings", "value": "bug-1"},
+        {"entity": "torch.roll", "attribute": "op.verdict", "value": "mismatch", "context": {"check": "cmp-a"}}]})
     graph = client.get(f"/v1/{name}/graph", params={"links": "false"}).json()
     assert graph["links"] == []
     found = {(r["from"], r["to"], r["attribute"]): r for r in graph["relations"]}
-    assert found[("checkout-api", "checkout", "service.owner")]["relation"] == "ownership"
-    assert found[("checkout-api", "cart.v2", "service.consumes_api")]["relation"] == "dependency"
-    assert found[("cart.v2", "cart", "api.provider")]["relation"] == "provides"
-    library = found[("checkout-api", "requests", "service.library")]
-    assert library["relation"] == "supply" and library["value"] == "2.33.1"
+    assert found[("bug-1", "#101", "bug.issue")]["relation"] == "filed"
+    assert found[("cmp-a", "bug-1", "campaign.findings")]["relation"] == "finding"
+    checked = found[("torch.roll", "cmp-a", "op.verdict")]
+    assert checked["relation"] == "checked" and checked["value"] == "mismatch"
     catalog = client.get(f"/v1/{name}/catalog").json()
-    assert catalog["domain"]["map"]["frame_type"] == "team"
+    assert catalog["domain"]["map"]["frame_by"] == {"op": "prefix"}
     specs = {a["name"]: a for a in catalog["attributes"]}
-    assert specs["service.owner"]["ref"] == "team" and specs["service.library"]["scope_refs"] == {"library": "library"}
+    assert specs["bug.issue"]["ref"] == "issue" and specs["op.verdict"]["scope_refs"] == {"check": "campaign"}

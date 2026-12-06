@@ -136,7 +136,7 @@ export function MeshProvider({ children }: { children: ReactNode }) {
       setMemories(names);
       setProblem(null);
       setRoute((cur) => {
-        const preferred = ["platform", "pytorch", "fleet"].find((n) => names.includes(n));
+        const preferred = ["llamacpp", "pytorch", "fleet"].find((n) => names.includes(n));
         const chosen = cur.memory && names.includes(cur.memory) ? cur.memory : preferred ?? names[0] ?? null;
         const next = { ...cur, memory: chosen };
         window.history.replaceState(null, "", format(next));

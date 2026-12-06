@@ -9,7 +9,7 @@ from memorymesh.scenario import load_scenario, run
 from .conftest import SCENARIOS
 
 # The two large demos (generated from real logs and from a simulated organisation) replay in tests/test_demos.py.
-DEMOS = {"pytorch-bughunt", "platform-month"}
+DEMOS = {"pytorch-bughunt", "llamacpp-year"}
 FILES = [p for p in sorted(SCENARIOS.glob("*.yaml")) if p.stem not in DEMOS] + sorted((SCENARIOS / "decisions").glob("*.yaml"))
 
 

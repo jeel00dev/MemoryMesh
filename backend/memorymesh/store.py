@@ -614,11 +614,32 @@ class Store:
             (tenant,),
         ).fetchall()
         evidence = self.conn.execute(
-            """SELECT (recorded_at AT TIME ZONE 'UTC')::date AS day, count(*) AS n
-               FROM observation WHERE tenant = %s GROUP BY 1 ORDER BY 1""",
+            """SELECT (recorded_at AT TIME ZONE 'UTC')::date AS day, source_id, count(*) AS n
+               FROM observation WHERE tenant = %s GROUP BY 1, 2 ORDER BY 1, 2""",
             (tenant,),
         ).fetchall()
-        return {"decisions": decisions, "evidence": evidence}
+        kinds = self.conn.execute(
+            """SELECT (c.recorded_at AT TIME ZONE 'UTC')::date AS day, coalesce(e.type, '') AS type, count(*) AS n
+               FROM claim c LEFT JOIN entity e ON e.tenant = c.tenant AND e.id = c.entity_id
+               WHERE c.tenant = %s GROUP BY 1, 2 ORDER BY 1, 2""",
+            (tenant,),
+        ).fetchall()
+        return {"decisions": decisions, "evidence": evidence, "kinds": kinds}
+
+    def observations_per_source(self, tenant: str) -> dict[str, int]:
+        rows = self.conn.execute("SELECT source_id, count(*) AS n FROM observation WHERE tenant = %s GROUP BY 1", (tenant,))
+        return {r["source_id"]: r["n"] for r in rows.fetchall()}
+
+    def map_claims(self, tenant: str) -> list[dict[str, Any]]:
+        """Every claim with what its observation said: the nodes of the memory map."""
+        return self.conn.execute(
+            """SELECT c.id, c.observation_id, c.source_id, c.entity_id, c.attribute, c.scope, c.scope_key, c.member,
+                      c.value, c.modality, c.valid_from, c.recorded_at, c.status, c.status_reason, c.evidence,
+                      c.superseded_by, c.retracted_by, o.content
+               FROM claim c JOIN observation o ON o.tenant = c.tenant AND o.id = c.observation_id
+               WHERE c.tenant = %s ORDER BY c.recorded_at, c.id""",
+            (tenant,),
+        ).fetchall()
 
     def source_subject_links(self, tenant: str) -> list[dict[str, Any]]:
         """Claims per source, subject and status: the edges of the whole-memory graph."""

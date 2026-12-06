@@ -7,10 +7,11 @@
 import { ArrowUpRight, ChevronDown, Flag, Maximize2, Minus, Network, Plus, Search, TriangleAlert, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { api, type Catalog, type Lineage, type LineageFact, type MemoryGraph } from "../api";
+import { api, type Catalog, type Lineage, type LineageFact, type MemoryGraph, type MemoryMap as MapData } from "../api";
 import { attr, ctx, num, short, stamp, STATUS, typeLabel, typeRank, value, when, type Tone } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { MapBoard } from "../components/MapBoard";
+import { MemoryMap } from "../components/MemoryMap";
 import { kindLabel, SourceIcon } from "../ui/brand";
 import { Badge, Button, Tip } from "../ui/kit";
 import { attentionOf, Loading } from "./Overview";
@@ -329,8 +330,12 @@ export function GraphPage() {
   const kind = target?.startsWith("type:") ? target.slice(5) : null;
   const subject = target && !kind ? target : null;
   const linked = !!catalog?.attributes.some((a) => a.ref || Object.keys(a.scope_refs ?? {}).length);
-  const mode: "map" | "sources" | "lineage" = subject ? "lineage" : kind || route.view === "sources" || !linked ? "sources" : "map";
+  // three views of the whole memory: every memory (facts and claims in other states), subjects and their links, sources
+  const preferred = catalog?.domain.map?.nodes === "memories" ? "memories" : linked ? "map" : "sources";
+  const asked = route.view === "memories" || route.view === "sources" || (route.view === "map" && linked) ? route.view : null;
+  const mode: "memories" | "map" | "sources" | "lineage" = subject ? "lineage" : kind ? "sources" : (asked ?? preferred) as "memories" | "map" | "sources";
   const [graph, setGraph] = useState<MemoryGraph | null>(null);
+  const [memories, setMemories] = useState<MapData | null>(null);
   const [lineage, setLineage] = useState<Lineage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -350,6 +355,8 @@ export function GraphPage() {
     if (subject) {
       setLineage(null);
       api.lineage(memory, subject).then((l) => live && setLineage(l)).catch((e: Error) => live && setError(e.message));
+    } else if (mode === "memories") {
+      api.memoryMap(memory).then((m) => live && setMemories(m)).catch((e: Error) => live && setError(e.message));
     } else {
       api.graph(memory, mode === "map" ? { links: false } : { relations: false })
         .then((g) => live && setGraph(g)).catch((e: Error) => live && setError(e.message));
@@ -367,13 +374,14 @@ export function GraphPage() {
   };
   const toolbar = (
     <div className="crumbs">
-      {linked && !subject && !kind && (
+      {!subject && !kind && (
         <div className="segmented mode-switch" role="tablist" aria-label="Graph view">
-          <button role="tab" aria-selected={mode === "map"} onClick={() => openGraph(null)}>Map</button>
-          <button role="tab" aria-selected={mode === "sources"} onClick={() => openGraph(null, "sources")}>Sources</button>
+          <button role="tab" aria-selected={mode === "memories"} onClick={() => openGraph(null, preferred === "memories" ? null : "memories")}>Memories</button>
+          {linked && <button role="tab" aria-selected={mode === "map"} onClick={() => openGraph(null, preferred === "map" ? null : "map")}>Subjects</button>}
+          <button role="tab" aria-selected={mode === "sources"} onClick={() => openGraph(null, preferred === "sources" ? null : "sources")}>Sources</button>
         </div>
       )}
-      <button className={`crumb${target ? "" : " current"}`} onClick={() => openGraph(null, mode === "sources" && !subject ? "sources" : null)}><Network size={15} /> Whole memory</button>
+      <button className={`crumb${target ? "" : " current"}`} onClick={() => openGraph(null, !subject && mode !== preferred ? mode : null)}><Network size={15} /> Whole memory</button>
       {kinds > 1 && subjectType && (
         <>
           <span className="crumb-sep">/</span>
@@ -388,6 +396,8 @@ export function GraphPage() {
   if (error) return <div className="board board-empty"><div className="board-float top-left">{toolbar}</div><p>{error}</p></div>;
   if (subject) return lineage ? <SubjectBoard lineage={lineage} catalog={catalog} selected={selected} onSelect={setSelected} toolbar={toolbar} />
                               : <div className="board skeleton" />;
+  if (mode === "memories") return memories ? <MemoryMap catalog={catalog} data={memories} toolbar={toolbar} onOpenLineage={(e) => openGraph(e)} />
+                                             : <div className="board skeleton" />;
   if (mode === "map") return graph ? <MapBoard catalog={catalog} graph={graph} flagged={flagged} toolbar={toolbar}
                                                onOpenFacts={openFactsOf} onOpenLineage={(e) => openGraph(e)} />
                                    : <div className="board skeleton" />;

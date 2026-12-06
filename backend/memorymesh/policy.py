@@ -111,6 +111,7 @@ class MapSpec(BaseModel):
     shared: list[str] = []
     headline: dict[str, list[str]] = {}  # per type, the attributes a node shows
     groups: dict[str, list[str]] = {}  # named frames that hold several small kinds together
+    nodes: Literal["subjects", "memories"] = "subjects"  # what a map node is by default: a subject, or one memory
 
 
 class DomainPack(BaseModel):

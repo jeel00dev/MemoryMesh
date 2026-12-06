@@ -129,7 +129,14 @@ vulnerable to). `scope_refs` marks context dimensions whose values are subjects:
 are not stored separately: `GET /v1/{memory}/graph` reads them from the current beliefs, so they follow every decision,
 correction and removal like any other fact, and the dependency structure the brief asks for is the memory itself. A
 pack's `map` section says how the UI lays the graph out (frames by owning team or by namespace, column order,
-headline facts per kind); the engine never reads it.
+headline facts per kind, and whether the map's nodes are subjects or memories); the engine never reads it.
+
+`GET /v1/{memory}/map` lists every memory once: each fact held now (accepted or disputed) with the sources that back
+it, and every other claim with the state it ended in: planned, pending (too weak alone), needs context, hypothetical,
+rejected, overruled, corrected (amended by its source), withdrawn (retracted), a side of a dispute, or a past value that
+held before the current one. A claim points at the fact of its key, and a corrected claim also at the fact its
+correction is about. The claims that back a fact as it stands are counted in it, not listed, so every claim appears
+exactly once.
 
 ### 5.7 Derived conclusions
 
@@ -238,7 +245,7 @@ How to read this table:
 | 0.3 | Core engine, bitemporal store, decisions, derived conclusions, scenarios, CLI | Done |
 | 0.4 | Free-text extraction with a local 4B model on the CPU, deterministic guards, date resolution, entity matching, extraction cache, measured evaluation with a held-out set | Done |
 | 0.5 | Incremental write path: checkpoints, evidence links, range-limited beliefs and derived conclusions, differential test against full recomputation. Research: [efficiency review](research/efficiency-review.md), [vector matching check](research/vector-matching.md) | Done |
-| **0.6** | REST API with live events, MCP server, web UI (overview, facts with a history timeline and a two-lane time chart with replay, a memory map of every subject and link, provenance boards and per-subject lineage, activity log, connection snippets); relations between subjects; three demos: fleet operations (tutorial), a real PyTorch bug hunt (4,715 claims), and a 13-team engineering organisation (13,007 claims, 830 subjects) | **Done** |
+| **0.6** | REST API with live events, MCP server, web UI (overview, facts with a history timeline and a two-lane time chart with replay, a memory map of every subject and link, provenance boards and per-subject lineage, activity log, connection snippets); relations between subjects; three demos: fleet operations (tutorial), a real PyTorch bug hunt (4,715 claims), and a year of llama.cpp development from its git history (1,081 claims, 1,103 memories on the map) | **Done** |
 | 0.7 | Baselines (naive retrieval, newest-wins, full context), accuracy, cost and latency at scale | Next |
 | 1.0 | Hackathon submission | Planned |
 
