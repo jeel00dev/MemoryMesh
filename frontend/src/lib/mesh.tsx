@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, contextParam, listen, type Catalog, type Decision, type FactRef, type Message } from "../api";
 import { useToast } from "../ui/kit";
-import { attr, firstSentence, iso, ms } from "./format";
+import { attr, firstSentence, iso, ms, setLabels } from "./format";
 
 export type Page = "overview" | "facts" | "graph" | "activity" | "connect";
 export type Theme = "system" | "light" | "dark";
-export type Route = { memory: string | null; page: Page; fact: FactRef | null; t: number | null; k: number | null; subject: string | null };
+/** `filter` narrows the Facts list: "attention", "disputed", "derived" or "type:<type>". */
+export type Route = { memory: string | null; page: Page; fact: FactRef | null; t: number | null; k: number | null;
+                      subject: string | null; filter: string | null };
 
 const PAGES: Page[] = ["overview", "facts", "graph", "activity", "connect"];
 
@@ -25,7 +27,7 @@ function parse(hash: string): Route {
   return {
     memory: memory || null, page: PAGES.includes(page as Page) ? (page as Page) : "overview", fact,
     t: p.get("t") ? ms(p.get("t")) : null, k: p.get("k") ? ms(p.get("k")) : null,
-    subject: p.get("subject"),
+    subject: p.get("subject"), filter: p.get("filter"),
   };
 }
 function format(r: Route): string {
@@ -38,6 +40,7 @@ function format(r: Route): string {
     if (r.t !== null) p.set("t", iso(r.t));
     if (r.k !== null) p.set("k", iso(r.k));
   }
+  if (r.page === "facts" && r.filter) p.set("filter", r.filter);
   if (r.page === "graph" && r.subject) p.set("subject", r.subject);
   const q = p.toString();
   return `#/${r.memory ?? ""}/${r.page}${q ? `?${q}` : ""}`;
@@ -48,6 +51,8 @@ type Mesh = {
   route: Route;
   go: (page: Page) => void;
   openFact: (f: FactRef, t?: number | null, k?: number | null) => void;
+  /** The Facts page with its list narrowed (see Route.filter), opening the first match. */
+  openFacts: (filter: string | null) => void;
   /** null means "now": follow the latest clock as new evidence arrives. */
   setTimes: (t: number | null, k: number | null) => void;
   /** The graph page: the whole memory (null) or one subject's lineage. */
@@ -141,7 +146,7 @@ export function MeshProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(() => {
     if (!memory) return;
-    api.catalog(memory).then((c) => { setCatalog(c); setProblem(null); })
+    api.catalog(memory).then((c) => { setLabels(c.attributes); setCatalog(c); setProblem(null); })
       .catch((e: ApiError) => setProblem(e.message));
   }, [memory]);
   useEffect(() => { setCatalog(null); refresh(); }, [refresh]);
@@ -156,7 +161,7 @@ export function MeshProvider({ children }: { children: ReactNode }) {
   // Live decisions: the activity feed grows, views that depend on the catalog refetch once things settle.
   useEffect(() => {
     if (!memory) return;
-    api.ledger(memory, 120).then((r) => { setDecisions(r.decisions); setInbox(r.inbox); }).catch(() => {});
+    api.ledger(memory, { limit: 120 }).then((r) => { setDecisions(r.decisions); setInbox(r.inbox); }).catch(() => {});
     return listen(memory, {
       decision: (d) => {
         setDecisions((all) => (all.some((x) => x.seq === d.seq) ? all : [d, ...all].slice(0, 300)));
@@ -173,13 +178,14 @@ export function MeshProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Mesh>(() => ({
     route,
-    go: (page) => navigate({ ...route, page }, true),
+    go: (page) => navigate({ ...route, page, filter: page === route.page ? route.filter : null }, true),
     openFact: (f, t = null, k = null) => navigate({ ...route, page: "facts", fact: f, t, k }, true),
+    openFacts: (filter) => navigate({ ...route, page: "facts", fact: null, t: null, k: null, filter }, true),
     setTimes: (t, k) => navigate({ ...route, t, k }, false),
     openGraph: (subject) => navigate({ ...route, page: "graph", subject }, true),
     memories,
     reload: loadMemories,
-    setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null, subject: null }, true),
+    setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null, subject: null, filter: null }, true),
     catalog, refresh, bump: () => { setVersion((v) => v + 1); refresh(); }, problem, model, version, decisions, inbox,
     theme, setTheme, remember, setRemember, palette, setPalette,
   }), [route, navigate, memories, loadMemories, catalog, refresh, problem, model, version, decisions, inbox, theme, setTheme, remember, palette]);

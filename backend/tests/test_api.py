@@ -153,3 +153,58 @@ def test_mcp_tools_mirror_the_api(client, dsn):
             await server.call_tool("recall", {"entity": "search-01", "attribute": "runtime.colour"})
 
     asyncio.run(scenario())
+
+
+def test_ledger_pages_back_and_filters_on_the_server(client):
+    everything = client.get(f"/v1/{MEMORY}/ledger", params={"limit": 500}).json()
+    total = len(everything["decisions"])
+    assert sum(everything["counts"].values()) == total
+    first = client.get(f"/v1/{MEMORY}/ledger", params={"limit": 10}).json()["decisions"]
+    second = client.get(f"/v1/{MEMORY}/ledger", params={"limit": 10, "before": first[-1]["seq"]}).json()["decisions"]
+    seqs = [d["seq"] for d in first + second]
+    assert seqs == sorted(seqs, reverse=True) and len(set(seqs)) == 20
+    assert seqs == [d["seq"] for d in everything["decisions"][:20]]
+    held = client.get(f"/v1/{MEMORY}/ledger", params={"action": "defer,reject", "limit": 500}).json()["decisions"]
+    assert held and {d["action"] for d in held} <= {"defer", "reject"}
+    assert len(held) == everything["counts"].get("defer", 0) + everything["counts"].get("reject", 0)
+    about = client.get(f"/v1/{MEMORY}/ledger", params={"q": "edge-01", "limit": 500}).json()["decisions"]
+    assert about and all(d["fact"]["entity"] == "edge-01" for d in about)
+    # each decision carries the value its claim stated
+    assert any(d.get("value") == "3.12" for d in first + second)
+
+
+def test_catalog_and_graph_carry_subject_types_and_attribute_labels(client):
+    catalog = client.get(f"/v1/{MEMORY}/catalog").json()
+    assert {s["type"] for s in catalog["subjects"]} == {"server"}
+    labels = {a["name"]: a["label"] for a in catalog["attributes"]}
+    assert labels["runtime.default_python"] == "Default Python"
+    graph = client.get(f"/v1/{MEMORY}/graph").json()
+    assert {s["type"] for s in graph["subjects"]} == {"server"}
+
+
+def test_unverified_facts_say_why_and_an_amendment_answers_an_open_question(client):
+    name = "api-codebase"
+    created = client.post("/v1/memories", json={"tenant": name, "domain": "codebase", "replace": True, "sources": {
+        "reading": {"kind": "code_reading"}, "tracker": {"kind": "issue_tracker"}}})
+    assert created.status_code == 200, created.text
+    # Reading the source is not enough to say a build is affected: kept, but unverified.
+    client.post(f"/v1/{name}/remember", json={"source": "reading", "facts": [
+        {"entity": "bug-4", "attribute": "bug.reproduces", "value": "wrong result", "context": {"torch": "2.11.0"}}]})
+    # A report that leaves out the version is a question, until the same source amends it.
+    asked = client.post(f"/v1/{name}/remember", json={"source": "tracker", "id": "post", "facts": [
+        {"entity": "bug-5", "attribute": "bug.reproduces", "value": "wrong result and crash"}]}).json()
+    assert asked["decisions"][0]["action"] == "defer"
+    assert len(client.get(f"/v1/{name}/catalog").json()["questions"]) == 1
+    client.post(f"/v1/{name}/remember", json={"source": "tracker", "amends": "post", "facts": [
+        {"entity": "bug-5", "attribute": "bug.reproduces", "value": "wrong result and crash", "context": {"torch": "2.16.0"}}]})
+    catalog = client.get(f"/v1/{name}/catalog").json()
+    assert catalog["questions"] == []
+    facts = {(s["entity"], f["attribute"], tuple(f["context"].values())): f for s in catalog["subjects"] for f in s["facts"]}
+    unverified = facts[("bug-4", "bug.reproduces", ("2.11.0",))]
+    assert unverified["status"] == "unknown" and unverified["pending"] == "unverified"
+    assert facts[("bug-5", "bug.reproduces", ("2.16.0",))]["value"] == "wrong result and crash"
+
+
+def test_demo_endpoint_names_its_demos(client):
+    r = client.post("/v1/memories/elsewhere/demo", params={"scenario": "nope"})
+    assert r.status_code == 404 and r.json()["error"]["code"] == "unknown_demo"

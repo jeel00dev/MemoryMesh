@@ -21,7 +21,8 @@ def test_scenario_replays_as_expected(mesh, tenant, path):
 def test_every_decision_rule_is_exercised(mesh, tenant):
     engine, memory = mesh
     rules: set[str] = set()
-    for i, path in enumerate(FILES):
+    # The large PyTorch demo adds no rule the others miss; replaying it once (above) is enough.
+    for i, path in enumerate(p for p in FILES if p.stem != "pytorch-bughunt"):
         report = run(engine, memory, load_scenario(path), tenant=f"{tenant}-{i}")
         rules |= {d.rule for e in report.events for d in e.result.decisions}
     expected = {

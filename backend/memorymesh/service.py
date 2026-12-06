@@ -156,6 +156,7 @@ def _ledger_view(row: dict[str, Any]) -> dict[str, Any]:
         "seq": row["seq"], "at": row["decided_at"], "observation": row["observation_id"],
         "source": row.get("source_name"), "source_kind": row.get("source_kind"), "text": row["observation_text"],
         "action": row["action"], "rule": row["rule"], "reason": row["reason"], "claim": row["claim_id"],
+        **({"value": row["claim_value"], "kind": row["claim_kind"]} if "claim_value" in row and row["claim_id"] else {}),
         "fact": ({"entity": row["entity_id"], "attribute": row["attribute"], "context": scope or {},
                   **({"member": row["member"]} if row["member"] else {})} if row["entity_id"] else None),
         "affected": row["affected"], "effects": row["effects"], "policy": row["policy_version"],
@@ -342,7 +343,7 @@ class MeshService:
         pack = self._pack(tenant)
         row = self.store.tenant(tenant)
         now = datetime.now(UTC)
-        names = {r["id"]: r["name"] or r["id"] for r in self.store.entities(tenant)}
+        entities = {r["id"]: r for r in self.store.entities(tenant)}
         stats = {(r["entity_id"], r["attribute"], r["scope_key"], r["member"]): r for r in self.store.fact_stats(tenant)}
         current = {(r["entity_id"], r["attribute"], r["scope_key"], r["member"]): r
                    for r in self.store.current_beliefs_at(tenant, now)}
@@ -350,9 +351,16 @@ class MeshService:
         for k in sorted(set(stats) | set(current)):
             entity, attribute, scope, member = k
             b, s = current.get(k), stats.get(k)
+            if b is None and (s is None or not s["live"]):
+                continue  # only corrected or withdrawn evidence: history, not a fact
+            pending = None
+            if b is None:  # evidence, but no answer: say why
+                kinds = set(s["statuses"])
+                pending = next((p for p in ("unverified", "disputed", "plan", "hypothetical") if p in kinds), None)
             subjects.setdefault(entity, []).append({
                 "attribute": attribute, "context": parse_scope_key(scope), **({"member": member} if member else {}),
                 "derived": pack.attribute(attribute).derived, "status": b["status"] if b else "unknown",
+                **({"pending": pending} if pending else {}),
                 "value": b["value"] if b else None, "shown": show_value(b["value"]) if b and b["status"] == "accepted" else None,
                 "alternatives": b["alternatives"] if b else [], "since": b["since"] if b else None,
                 "evidence": s["evidence"] if s else 0, "last_recorded": s["last_recorded"] if s else None,
@@ -367,7 +375,8 @@ class MeshService:
             "domain": {"pack": pack.pack, "version": pack.version, "description": pack.description},
             "sources": [{"id": s["id"], "name": s["name"], "kind": s["kind"],
                          "authority": pack.source_kinds[s["kind"]].authority} for s in self.store.sources(tenant)],
-            "attributes": [{"name": name, "description": spec.description, "cardinality": spec.cardinality,
+            "attributes": [{"name": name, "label": spec.label or name.rsplit(".", 1)[-1].replace("_", " ").capitalize(),
+                            "entity_type": spec.entity_type, "description": spec.description, "cardinality": spec.cardinality,
                             "context": spec.scope_dims, "required_context": spec.required_scope,
                             "derived": spec.derived,
                             "derived_from": [d.premise for d in pack.derivations_to(name)],
@@ -375,14 +384,20 @@ class MeshService:
                             "thresholds": {"counts": spec.min_authority, "first_value": spec.establish_min,
                                            "change": spec.change_min}}
                            for name, spec in pack.attributes.items()],
-            "subjects": [{"entity": e, "name": names.get(e, e), "facts": facts} for e, facts in sorted(subjects.items())],
+            "subjects": [{"entity": e, "name": (entities.get(e) or {}).get("name") or e,
+                          "type": (entities.get(e) or {}).get("type"), "facts": facts}
+                         for e, facts in sorted(subjects.items())],
             "questions": questions,
         }
 
     # -------------------------------------------------------------- ledger
-    def ledger(self, tenant: str, after: int | None = None, limit: int = 50) -> dict[str, Any]:
+    def ledger(self, tenant: str, after: int | None = None, limit: int = 50, *, before: int | None = None,
+               actions: list[str] | None = None, entity: str | None = None, text: str | None = None) -> dict[str, Any]:
+        """Decisions newest first (`before` pages back), filtered by action, subject or words; with the number of
+        decisions per action over the whole memory, and recent messages for the local model."""
         self._pack(tenant)
-        return {"decisions": [_ledger_view(r) for r in self.store.ledger(tenant, after, limit)],
+        rows = self.store.ledger(tenant, after, limit, before=before, actions=actions or None, entity=entity, text=text)
+        return {"decisions": [_ledger_view(r) for r in rows], "counts": self.store.decision_counts(tenant),
                 "inbox": [_inbox_view(r) for r in self.store.inbox_recent(tenant)]}
 
     # ------------------------------------------------------------- lineage
@@ -402,7 +417,7 @@ class MeshService:
         """The whole memory as a graph: sources, subjects, and how many claims each source made about each
         subject, by status. `lineage` expands one subject into its evidence, facts and conclusions."""
         pack = self._pack(tenant)
-        names = {e["id"]: e["name"] for e in self.store.entities(tenant)}
+        entities = {e["id"]: e for e in self.store.entities(tenant)}
         links: dict[tuple[str, str], dict[str, Any]] = {}
         for r in self.store.source_subject_links(tenant):
             link = links.setdefault((r["source_id"], r["entity_id"]), {
@@ -413,7 +428,8 @@ class MeshService:
             link["last_recorded"] = max(link["last_recorded"], r["last_recorded"])
         sources = [{"id": s["id"], "name": s["name"], "kind": s["kind"],
                     "authority": pack.source_kinds[s["kind"]].authority} for s in self.store.sources(tenant)]
-        subjects = [{"entity": e, "name": names.get(e, e)} for e in sorted({e for _, e in links})]
+        subjects = [{"entity": e, "name": (entities.get(e) or {}).get("name") or e, "type": (entities.get(e) or {}).get("type")}
+                    for e in sorted({e for _, e in links})]
         return {"sources": sources, "subjects": subjects, "links": list(links.values())}
 
     def lineage(self, tenant: str, entity: str) -> dict[str, Any]:

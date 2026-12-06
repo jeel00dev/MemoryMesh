@@ -1,0 +1,362 @@
+# Domain pack: memory for an AI coding agent working in a large repository.
+# Authority is 0-100. Thresholds are per attribute; see docs/architecture.md#authority-policy.
+# Built for the PyTorch bug-hunt demo (scenarios/pytorch-bughunt.yaml), but nothing in it is PyTorch-specific.
+pack: codebase
+version: "2026-12-06.1"
+description: >
+  What an AI coding agent learns while hunting bugs and preparing fixes in a large repository: the bugs it
+  finds and the builds they reproduce on, upstream issues and pull requests, its own patches, builds and
+  environments, and what every fuzzing campaign found for each operator. Executed runs, git history, the
+  package index and the issue tracker outrank the agent's notes; analysis against an independent reference
+  outranks raw fuzzer output.
+
+source_kinds:
+  package_index: {authority: 95, description: "PyPI and the nightly index: which versions exist"}
+  test_run:      {authority: 90, description: "A script, test suite or benchmark that was run, with its output"}
+  git_history:   {authority: 90, description: "Commits, merges, reverts and tags"}
+  issue_tracker: {authority: 85, description: "Issues and pull requests on GitHub: state, labels, links"}
+  build_log:     {authority: 85, description: "Build output: progress, stops, failures"}
+  analysis:      {authority: 85, description: "A finding checked against an independent reference (loop, closed form, NumPy, SciPy)"}
+  reviewer:      {authority: 80, description: "The human reviewer's own checks and decisions"}
+  fuzzer:        {authority: 70, description: "An automated differential campaign over many operators or configurations"}
+  code_reading:  {authority: 70, description: "Reading the source: root causes, line numbers, first release with a change"}
+  agent_notes:   {authority: 60, description: "The agent's journal: plans, summaries and its own assessments"}
+  triage_bot:    {authority: 50, description: "Labels the tracker's bot adds automatically"}
+
+attributes:
+  # ------------------------------------------------------------------ bugs
+  bug.status:
+    label: Status
+    description: Where a bug stands (candidate, verified, drafted, filed, known issue, minor, fixed on nightly)
+    entity_type: bug
+    min_authority: 50
+    establish_min: 55
+    change_min: 60
+
+  bug.reproduces:
+    label: Reproduces
+    description: What the bug's script does on one torch build (and CPU capability, where it matters)
+    entity_type: bug
+    scope_dims: [torch, cpu]
+    required_scope: [torch]
+    min_authority: 60
+    establish_min: 75     # a build counts as affected only when something ran on it
+    change_min: 80
+    conflict_window_seconds: 600
+
+  bug.kind:
+    label: Kind
+    description: The kind of failure, as PyTorch's contributing guide classes them
+    entity_type: bug
+    min_authority: 55
+    establish_min: 60
+    change_min: 70
+
+  bug.root_cause:
+    label: Root cause
+    description: Where the cause is in the source
+    entity_type: bug
+    min_authority: 60
+    establish_min: 60
+    change_min: 70
+
+  bug.introduced_in:
+    label: Introduced in
+    description: First release with the code that has the bug, and the change that added it
+    entity_type: bug
+    min_authority: 60
+    establish_min: 60
+    change_min: 70
+
+  bug.duplicate_of:
+    label: Existing report
+    description: An upstream report of the same root cause, or "none found"
+    entity_type: bug
+    min_authority: 55
+    establish_min: 60
+    change_min: 60
+
+  bug.issue:
+    label: Filed as
+    description: The upstream issue filed for this bug
+    entity_type: bug
+    min_authority: 60
+    establish_min: 80
+    change_min: 80
+
+  bug.priority:
+    label: Priority by policy
+    description: What CONTRIBUTING.md makes of the bug's kind
+    entity_type: bug
+    derived: true
+
+  bug.next_step:
+    label: Next step
+    description: What the agent should do next, given the bug's status
+    entity_type: bug
+    derived: true
+
+  # --------------------------------------------------------- upstream issues
+  issue.state:
+    label: State
+    description: State of an issue or pull request on the tracker
+    entity_type: issue
+    min_authority: 60
+    establish_min: 60
+    change_min: 80
+
+  issue.labels:
+    label: Labels
+    description: Labels on the issue (several hold at once)
+    entity_type: issue
+    cardinality: many
+    min_authority: 40
+    establish_min: 50
+    change_min: 80
+
+  issue.linked_pr:
+    label: Linked PR
+    description: The pull request that addresses the issue, and its state
+    entity_type: issue
+    min_authority: 60
+    establish_min: 60
+    change_min: 80
+
+  issue.resolved:
+    label: Resolved
+    description: Whether the problem is actually fixed on main (not the same as the issue being closed)
+    entity_type: issue
+    value_type: boolean
+    min_authority: 60
+    establish_min: 60
+    change_min: 85
+
+  issue.text_check:
+    label: Report check
+    description: The filed report checked against the project's rules (versions section, AI disclosure)
+    entity_type: issue
+    min_authority: 60
+    establish_min: 60
+    change_min: 60
+
+  issue.needs_edit:
+    label: Needs an edit
+    description: The filed report breaks one of the project's reporting rules
+    entity_type: issue
+    derived: true
+
+  # ----------------------------------------------------------------- patches
+  patch.status:
+    label: Status
+    description: Where a local patch stands (written, verified locally, ready for review, parked)
+    entity_type: patch
+    min_authority: 55
+    establish_min: 60
+    change_min: 60
+
+  patch.applies_to_main:
+    label: Applies to main
+    description: Whether the patch still applies cleanly to upstream main
+    entity_type: patch
+    value_type: boolean
+    min_authority: 60
+    establish_min: 80
+    change_min: 85
+
+  patch.suite:
+    label: Test suite
+    description: Result of one test suite run with the patch
+    entity_type: patch
+    scope_dims: [suite]
+    required_scope: [suite]
+    min_authority: 70
+    establish_min: 85
+    change_min: 85
+
+  patch.lint:
+    label: Lint
+    description: spin lint on the patch
+    entity_type: patch
+    min_authority: 70
+    establish_min: 85
+    change_min: 85
+
+  patch.overhead:
+    label: Overhead
+    description: What the patch costs on the hot path, measured
+    entity_type: patch
+    scope_dims: [compiler]
+    min_authority: 60
+    establish_min: 60
+    change_min: 60
+
+  # ------------------------------------------------------------- the build
+  build.state:
+    label: State
+    description: State of a local build tree
+    entity_type: build
+    min_authority: 55
+    establish_min: 60
+    change_min: 60
+
+  build.tree:
+    label: Built from
+    description: The sources the build tree was compiled from
+    entity_type: build
+    min_authority: 55
+    establish_min: 60
+    change_min: 60
+
+  build.needs_rebuild:
+    label: Needs a rebuild
+    description: The build tree cannot be trusted until it is rebuilt
+    entity_type: build
+    derived: true
+
+  # ----------------------------------------------- environments and the repo
+  env.torch:
+    label: torch
+    description: The torch build installed in an environment
+    entity_type: environment
+    min_authority: 55
+    establish_min: 60
+    change_min: 80
+
+  repo.head:
+    label: HEAD
+    description: The commit at the tip of main, in the local checkout or upstream
+    entity_type: repository
+    scope_dims: [where]
+    required_scope: [where]
+    min_authority: 60
+    establish_min: 60
+    change_min: 85
+
+  repo.latest_release:
+    label: Latest release
+    description: The newest stable release on PyPI
+    entity_type: repository
+    min_authority: 55
+    establish_min: 60
+    change_min: 60
+
+  # --------------------------------------------------------------- campaigns
+  campaign.state:
+    label: State
+    description: State of a fuzzing campaign or probe
+    entity_type: campaign
+    min_authority: 55
+    establish_min: 60
+    change_min: 60
+
+  campaign.comparisons:
+    label: Comparisons
+    description: How many results the campaign compared against a reference
+    entity_type: campaign
+    value_type: number
+    min_authority: 55
+    establish_min: 60
+    change_min: 60
+
+  campaign.findings:
+    label: Findings
+    description: What the campaign found (several at once)
+    entity_type: campaign
+    cardinality: many
+    min_authority: 55
+    establish_min: 60
+    change_min: 60
+
+  campaign.needs_rerun:
+    label: Needs a re-run
+    description: The campaign did not finish
+    entity_type: campaign
+    derived: true
+
+  # --------------------------------------------------------------- operators
+  op.verdict:
+    label: Verdict
+    description: What one check found for an operator. Fuzzers set a first value; only analysis changes it.
+    entity_type: op
+    scope_dims: [check]
+    required_scope: [check]
+    min_authority: 60
+    establish_min: 65
+    change_min: 80
+
+  op.needs_triage:
+    label: Needs triage
+    description: A mismatch nobody has checked against a reference yet
+    entity_type: op
+    scope_dims: [check]
+    derived: true
+
+derivations:
+  - id: R1
+    description: "CONTRIBUTING.md: regressions, hard crashes and silent correctness issues are high priority"
+    target: bug.priority
+    premise: bug.kind
+    map:
+      "silent wrong result": high
+      "hard crash": high
+      "silent wrong result and crash": high
+      "regression": high
+      "raises an error": normal
+      "numerical accuracy": "not a bug by policy"
+
+  - id: R2
+    description: The agent's next step follows from where the bug stands
+    target: bug.next_step
+    premise: bug.status
+    map:
+      candidate: "verify on nightly against an independent reference"
+      verified: "search for duplicates and draft the report"
+      drafted: "reviewer runs it and files it"
+      filed: "wait for triage"
+      "known issue": "add evidence to the existing issue"
+      "minor": "none for now"
+      "fixed on nightly": "none"
+      "not a bug": "none"
+
+  - id: R3
+    description: "PIPELINE.md: a filed report needs real versions and labelled AI text"
+    target: issue.needs_edit
+    premise: issue.text_check
+    map: {"complete": false, "Versions N/A": true, "AI label missing": true}
+
+  - id: R4
+    description: A stale or stopped build tree must be rebuilt before its results count
+    target: build.needs_rebuild
+    premise: build.state
+    map: {"finished": false, "running": false, "stale": true, "stopped (low memory)": true}
+
+  - id: R5
+    description: A campaign stopped part-way has to be re-run
+    target: campaign.needs_rerun
+    premise: campaign.state
+    map: {"finished": false, "running": false, "stopped (low memory)": true, "harness bug": true}
+
+  - id: R6
+    description: An operator mismatch needs triage until analysis says what it is
+    target: op.needs_triage
+    premise: op.verdict
+    map: {mismatch: true}  # every other verdict justifies no conclusion, so a triaged op leaves no flag behind
+
+extraction:
+  entity_hint: the bug, issue number, patch, operator or environment exactly as written, for example "bug 5", "#205497" or "torch.roll"
+  scope_values:
+    where:
+      local: [checkout, local checkout, my clone]
+      upstream: [origin, upstream, github]
+  value_hints:
+    bug.status: one of candidate, verified, drafted, filed, known issue, minor, fixed on nightly, not a bug
+    env.torch: the full version string, for example "2.16.0.dev20261117+cpu"
+  hints:
+    - A run on a torch build is bug.reproduces with the torch version as context.
+    - A plan to file or fix something is planned, not observed.
+  examples:
+    - source_kind: test_run
+      text: "repro.py on torch 2.15.0+cpu: process died with signal 11."
+      facts:
+        - {entity: bug 8, attribute: bug.reproduces, value: segfault, torch: "2.15.0+cpu", present: true,
+           modality: observed, when: "", when_kind: none, quote: "process died with signal 11"}

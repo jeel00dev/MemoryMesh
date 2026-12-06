@@ -1,43 +1,114 @@
-import { ChevronDown, ChevronRight, Code2, CornerDownRight, ListTree, Network, Pause, Play, Plus, RotateCcw, Search } from "lucide-react";
+// Facts: one fact at a time, laid out like an issue page (Linear, GitHub).
+//   Left:   every fact, grouped by kind of subject, with filters; large groups fold so thousands stay usable.
+//   Middle: the answer and how sure it is; the value over time with both clocks; then the history, a connected
+//           timeline of every decision with the evidence behind it (routine confirmations fold into one line).
+//   Right:  properties: status, since, sources, the attribute's rules, what it is worked out from and feeds.
+// Selection is a filled surface, never a coloured bar down one side.
+import {
+  ArrowRightLeft, Check, ChevronDown, ChevronRight, CircleHelp, Code2, CornerDownRight, Hourglass, Layers, ListTree, Network,
+  Pause, PencilLine, Play, Plus, RotateCcw, Search, X,
+} from "lucide-react";
 import { Tabs } from "radix-ui";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, contextParam, type Answer, type Catalog, type Decision, type Exhibit, type FactRef, type History } from "../api";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, contextParam, type Answer, type Catalog, type CatalogFact, type Decision, type Exhibit, type FactRef, type History } from "../api";
 import { beliefAt, TimeChart, toneOf } from "../components/TimeChart";
-import { ACTION, attr, ctx, factId, iso, ms, sameFact, short, STATUS, summary, value, when, type Tone } from "../lib/format";
+import {
+  ACTION, attr, ctx, dayOf, dayStart, factId, iso, ms, num, sameFact, short, STATUS, summary, timeOf, typeLabel, typeRank, value, when,
+  type Tone,
+} from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { kindLabel, SourceIcon } from "../ui/brand";
 import { Badge, Button, Empty, Tip, useToast } from "../ui/kit";
-import { Loading } from "./Overview";
+import { attentionOf, Loading } from "./Overview";
 
 const refOf = (entity: string, f: { attribute: string; context: Record<string, string>; member?: string }): FactRef =>
   ({ entity, attribute: f.attribute, context: f.context, ...(f.member ? { member: f.member } : {}) });
 
+type Filter = { kind: "all" | "attention" | "disputed" | "derived" | "type"; type?: string };
+const parseFilter = (f: string | null): Filter =>
+  !f ? { kind: "all" } : f.startsWith("type:") ? { kind: "type", type: f.slice(5) }
+    : (["attention", "disputed", "derived"].includes(f) ? { kind: f as Filter["kind"] } : { kind: "all" });
+
 export function FactsPage() {
   const { catalog, route, openFact } = useMesh();
-  const first = catalog?.subjects[0]?.facts[0];
-  const fact = route.fact ?? (catalog && first ? refOf(catalog.subjects[0].entity, first) : null);
+  const filter = parseFilter(route.filter);
+  const attention = useMemo(() => (catalog ? attentionOf(catalog) : []), [catalog]);
+  const first = useMemo(() => {
+    if (!catalog) return null;
+    if (filter.kind === "attention") return attention.find((a) => a.fact)?.fact ?? null;
+    const subjects = [...catalog.subjects].sort((a, b) => typeRank(a.type) - typeRank(b.type) || byName(a.name, b.name));
+    const pool = filter.kind === "type" ? subjects.filter((s) => s.type === filter.type) : subjects;
+    const order = attributeOrder(catalog);
+    for (const s of pool) {
+      const f = [...s.facts].sort(order).find((x) => (filter.kind === "disputed" ? x.status === "disputed" : filter.kind === "derived" ? x.derived : !x.derived));
+      if (f) return refOf(s.entity, f);
+    }
+    return null;
+  }, [catalog, attention, filter.kind, filter.type]);
+  const fact = route.fact ?? first;
   if (!catalog) return <Loading />;
-  if (!fact) return <div className="card"><Empty icon={<ListTree size={18} />} title="No facts yet">Remember something, or load the demo.</Empty></div>;
+  if (!fact) return <div className="card"><Empty icon={<ListTree size={18} />} title="No facts yet">Remember something, or load a demo.</Empty></div>;
   return (
     <div className="facts">
-      <FactList catalog={catalog} selected={fact} onSelect={(f) => openFact(f)} />
+      <Navigator catalog={catalog} selected={fact} initial={filter} attention={attention} onSelect={(f) => openFact(f)} />
       <FactDetail key={factId(fact)} fact={fact} />
     </div>
   );
 }
 
-/* ------------------------------------------------------------------ list */
-function FactList({ catalog, selected, onSelect }: { catalog: Catalog; selected: FactRef; onSelect: (f: FactRef) => void }) {
+/** Names in reading order: "Bug 2" before "Bug 10", case ignored. */
+const byName = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true, sensitivity: "base" });
+
+/** Facts in the order the domain pack lists its attributes (its author's order of importance), conclusions last. */
+function attributeOrder(catalog: Catalog) {
+  const rank = new Map(catalog.attributes.map((a, i) => [a.name, i]));
+  return (a: CatalogFact, b: CatalogFact) => Number(a.derived) - Number(b.derived) || (rank.get(a.attribute) ?? 99) - (rank.get(b.attribute) ?? 99)
+    || byName(ctx(a.context), ctx(b.context)) || byName(a.member ?? "", b.member ?? "");
+}
+
+/* ------------------------------------------------------------- navigator */
+const BIG_GROUP = 24; // subjects in a group above this fold into one row each
+const SEARCH_CAP = 400;
+
+function Navigator({ catalog, selected, initial, attention, onSelect }: {
+  catalog: Catalog; selected: FactRef; initial: Filter; attention: ReturnType<typeof attentionOf>; onSelect: (f: FactRef) => void;
+}) {
   const [q, setQ] = useState("");
-  const many = new Set(catalog.attributes.filter((a) => a.cardinality === "many").map((a) => a.name));
-  const subjects = useMemo(() => {
+  const [filter, setFilter] = useState<Filter>(initial);
+  useEffect(() => setFilter(initial), [initial.kind, initial.type]);
+  const many = useMemo(() => new Set(catalog.attributes.filter((a) => a.cardinality === "many").map((a) => a.name)), [catalog]);
+  const flagged = useMemo(() => new Set(attention.filter((a) => a.fact).map((a) => factId(a.fact!))), [attention]);
+  const counts = useMemo(() => {
+    const all = catalog.subjects.flatMap((s) => s.facts);
+    return { attention: attention.length, disputed: all.filter((f) => f.status === "disputed").length, derived: all.filter((f) => f.derived).length };
+  }, [catalog, attention]);
+
+  // Facts that pass the filter and the search, grouped by kind of subject, then by subject.
+  const groups = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return catalog.subjects
-      .map((s) => ({ ...s, facts: s.facts.filter((f) => words.every((w) => `${s.entity} ${s.name} ${attr(f.attribute)} ${ctx(f.context)} ${f.member ?? ""} ${value(f.value)}`.toLowerCase().includes(w))) }))
-      .filter((s) => s.facts.length > 0)
-      // base facts first, the conclusions drawn from them after
-      .map((s) => ({ ...s, facts: [...s.facts].sort((a, b) => Number(a.derived) - Number(b.derived)) }));
-  }, [catalog, q]);
+    const keep = (s: Catalog["subjects"][number], f: CatalogFact) => {
+      if (filter.kind === "type" && s.type !== filter.type) return false;
+      if (filter.kind === "attention" && !flagged.has(factId(refOf(s.entity, f)))) return false;
+      if (filter.kind === "disputed" && f.status !== "disputed") return false;
+      if (filter.kind === "derived" && !f.derived) return false;
+      return words.every((w) => `${s.entity} ${s.name} ${attr(f.attribute)} ${ctx(f.context)} ${f.member ?? ""} ${value(f.value)}`.toLowerCase().includes(w));
+    };
+    const order = attributeOrder(catalog);
+    const byType = new Map<string, { entity: string; name: string; facts: CatalogFact[] }[]>();
+    for (const s of [...catalog.subjects].sort((a, b) => byName(a.name, b.name))) {
+      const facts = s.facts.filter((f) => keep(s, f)).sort(order);
+      if (facts.length) byType.set(s.type ?? "", [...(byType.get(s.type ?? "") ?? []), { entity: s.entity, name: s.name, facts }]);
+    }
+    return [...byType.entries()].sort((a, b) => typeRank(a[0]) - typeRank(b[0]));
+  }, [catalog, q, filter, flagged]);
+  const total = groups.reduce((n, [, subjects]) => n + subjects.reduce((m, s) => m + s.facts.length, 0), 0);
+  const narrowed = q.trim() !== "" || filter.kind !== "all";
+  const selectedType = catalog.subjects.find((s) => s.entity === selected.entity)?.type ?? "";
+
+  const [open, setOpen] = useState<Set<string>>(() => new Set([`t:${selectedType}`, `s:${selected.entity}`]));
+  useEffect(() => { setOpen((o) => new Set([...o, `t:${selectedType}`, `s:${selected.entity}`])); }, [selectedType, selected.entity]);
+  const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
   const current = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -45,51 +116,102 @@ function FactList({ catalog, selected, onSelect }: { catalog: Catalog; selected:
     if (item && box) box.scrollTop = item.offsetTop - box.offsetTop - box.clientHeight / 2 + item.clientHeight / 2;
   }, []);
 
+  let budget = SEARCH_CAP;
+  const factRow = (s: { entity: string }, f: CatalogFact) => {
+    const ref = refOf(s.entity, f);
+    const on = sameFact(ref, selected);
+    const label = many.has(f.attribute) ? `${attr(f.attribute)}: ${f.member}` : attr(f.attribute);
+    const shown = f.status === "unknown" ? (f.pending ?? "—")
+      : many.has(f.attribute) ? (f.value ? "present" : "removed")
+      : f.status === "disputed" ? f.alternatives.map(value).join(" / ") : value(f.value);
+    budget -= 1;
+    return (
+      <button key={factId(ref)} ref={on ? current : undefined} className="fact-item" aria-current={on ? "true" : undefined} onClick={() => onSelect(ref)}>
+        {f.derived && <CornerDownRight size={13} className="fact-derived" />}
+        <span className="truncate">{label}</span>
+        {Object.keys(f.context).length > 0 && <span className="fact-ctx truncate">{ctx(f.context)}</span>}
+        <span className={`value${f.status === "disputed" ? " bad" : f.status === "unknown" ? " none" : ""}${f.derived && f.value === true ? " warn" : ""}`}>{shown}</span>
+      </button>
+    );
+  };
+
+  const chip = (kind: Filter["kind"], label: string, n?: number) => (
+    <button className={`filter-chip${filter.kind === kind ? " on" : ""}`} onClick={() => setFilter({ kind: filter.kind === kind ? "all" : kind })}>
+      {label}{n !== undefined && <span className="num">{num(n)}</span>}
+    </button>
+  );
+
   return (
-    <div className="card fact-list">
-      <div style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>
+    <aside className="card navigator">
+      <div className="nav-top">
         <div className="search">
           <Search size={15} />
-          <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" aria-label="Filter facts" />
+          <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Filter ${num(catalog.subjects.reduce((n, s) => n + s.facts.length, 0))} facts`} aria-label="Filter facts" />
+          {q && <button className="search-clear" onClick={() => setQ("")} aria-label="Clear"><X size={14} /></button>}
+        </div>
+        <div className="filter-chips">
+          {chip("all", "All")}
+          {counts.attention > 0 && chip("attention", "Attention", counts.attention)}
+          {counts.disputed > 0 && chip("disputed", "Disputed", counts.disputed)}
+          {counts.derived > 0 && chip("derived", "By rules", counts.derived)}
+          {filter.kind === "type" && <button className="filter-chip on" onClick={() => setFilter({ kind: "all" })}>{typeLabel(filter.type)}<X size={12} /></button>}
         </div>
       </div>
-      <div className="scroll" ref={scroller}>
-        {subjects.length === 0 && <div className="empty small">No match.</div>}
-        {subjects.map((s) => (
-          <div key={s.entity}>
-            <div className="subject-name">{s.name}</div>
-            {s.facts.map((f) => {
-              const ref = refOf(s.entity, f);
-              const on = sameFact(ref, selected);
-              const label = many.has(f.attribute) ? `${attr(f.attribute)} ${f.member}` : attr(f.attribute);
-              const shown = many.has(f.attribute) ? (f.value ? "Present" : "Removed")
-                : f.status === "disputed" ? f.alternatives.map(value).join(" / ") : value(f.value);
-              return (
-                <button key={factId(ref)} ref={on ? current : undefined} className="fact-item" aria-current={on ? "true" : undefined} onClick={() => onSelect(ref)}>
-                  {f.derived && <CornerDownRight size={13} style={{ flex: "none", color: "var(--text-3)" }} />}
-                  <span className="truncate">{label}</span>
-                  {Object.keys(f.context).length > 0 && <span className="chip-ctx">{ctx(f.context)}</span>}
-                  <span className={`value${f.status === "disputed" ? " bad" : ""}`}>{shown}</span>
+      <div className="nav-scroll" ref={scroller}>
+        {total === 0 && <div className="empty small">No fact matches.</div>}
+        {groups.map(([type, subjects]) => {
+          const tid = `t:${type}`;
+          const grouped = groups.length > 1 || type !== "";
+          const typeOpen = !grouped || narrowed || open.has(tid);
+          const facts = subjects.reduce((n, s) => n + s.facts.length, 0);
+          const fold = subjects.length > BIG_GROUP && !narrowed;
+          return (
+            <section key={tid} className="nav-group">
+              {grouped && (
+                <button className="nav-type" onClick={() => toggle(tid)} aria-expanded={typeOpen}>
+                  {typeOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  <span>{typeLabel(type)}</span>
+                  <span className="nav-count num">{num(subjects.length)} · {num(facts)}</span>
                 </button>
-              );
-            })}
-          </div>
-        ))}
+              )}
+              {typeOpen && subjects.map((s) => {
+                if (budget <= 0) return null;
+                const sid = `s:${s.entity}`;
+                const subjectOpen = !fold || open.has(sid);
+                const worst = s.facts.some((f) => f.status === "disputed") ? "bad" : s.facts.some((f) => flagged.has(factId(refOf(s.entity, f)))) ? "warn" : "";
+                return (
+                  <div key={sid} className={`nav-subject${fold ? " folded" : ""}`}>
+                    {fold ? (
+                      <button className="subject-row" onClick={() => toggle(sid)} aria-expanded={subjectOpen}>
+                        {subjectOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                        <span className="truncate">{s.name}</span>
+                        {worst && <span className={`dot ${worst}`} />}
+                        <span className="nav-count num">{s.facts.length}</span>
+                      </button>
+                    ) : <div className="subject-name truncate">{s.name}</div>}
+                    {subjectOpen && s.facts.map((f) => (budget > 0 ? factRow(s, f) : null))}
+                  </div>
+                );
+              })}
+            </section>
+          );
+        })}
+        {budget <= 0 && <div className="empty small">Showing the first {SEARCH_CAP}. Type more to narrow it down.</div>}
       </div>
-    </div>
+    </aside>
   );
 }
 
 /* ---------------------------------------------------------------- detail */
 function FactDetail({ fact }: { fact: FactRef }) {
-  const { route, setTimes, version, catalog, setRemember, openFact, openGraph } = useMesh();
+  const { route, setTimes, version, catalog, setRemember, openGraph } = useMesh();
   const memory = route.memory!;
   const toast = useToast();
   const [history, setHistory] = useState<History | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [trail, setTrail] = useState<Decision[]>([]);
-  const [tab, setTab] = useState("evidence");
+  const [tab, setTab] = useState("history");
   const [picked, setPicked] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
 
@@ -133,15 +255,14 @@ function FactDetail({ fact }: { fact: FactRef }) {
   }, [playing]);
 
   if (error) return <div className="card"><Empty icon={<ListTree size={18} />} title="Can't show this fact">{error}</Empty></div>;
-  if (!history) return <div className="card skeleton" style={{ height: 420 }} />;
+  if (!history || !catalog) return <div className="fact-detail"><div className="card skeleton" style={{ height: 420 }} /></div>;
 
   const reading = beliefAt(history.beliefs, t, k);
   const status: "accepted" | "disputed" | "unknown" = reading ? reading.status : "unknown";
-  const hero = !reading ? "Unknown" : reading.status === "disputed" ? reading.alternatives.map(value).join(" or ") : value(reading.value);
-  const subjectName = catalog?.subjects.find((s) => s.entity === fact.entity)?.name ?? fact.entity;
-  const spec = catalog?.attributes.find((a) => a.name === fact.attribute);
+  const hero = !reading ? "No answer" : reading.status === "disputed" ? reading.alternatives.map(value).join(" or ") : value(reading.value);
+  const subject = catalog.subjects.find((s) => s.entity === fact.entity);
   const known = history.evidence.filter((e) => ms(e.recorded_at) <= k);
-  const sources = answer ? answer.independent_sources : null;
+  const pending = subject?.facts.find((f) => sameFact(refOf(fact.entity, f), fact))?.pending;
 
   const copyCall = async () => {
     const q = new URLSearchParams({ entity: fact.entity, attribute: fact.attribute, true_at: iso(t) });
@@ -153,108 +274,98 @@ function FactDetail({ fact }: { fact: FactRef }) {
   };
 
   return (
-    <div className="stack" style={{ gap: 16, minWidth: 0 }}>
-      <div className="card sheen fact-card">
-        <div className="fact-head">
-          <div className="grow" style={{ minWidth: 0 }}>
-            <div className="meta">
-              <span>{subjectName}</span>
-              {Object.keys(fact.context).length > 0 && <><span className="sep" /><span>{ctx(fact.context)}</span></>}
-              {fact.member && <><span className="sep" /><span>{fact.member}</span></>}
+    <>
+      <div className="fact-detail">
+        <section className="card sheen fact-card">
+          <div className="fact-head">
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="crumbline">
+                <span>{typeLabel(subject?.type, false)}</span><ChevronRight size={13} />
+                <button className="crumb-link truncate" onClick={() => openGraph(fact.entity)}>{subject?.name ?? fact.entity}</button>
+                {Object.keys(fact.context).length > 0 && <span className="chip static">{ctx(fact.context)}</span>}
+                {fact.member && <span className="chip static">{fact.member}</span>}
+              </div>
+              <h2 className="title">{attr(fact.attribute)}</h2>
             </div>
-            <div className="title">{attr(fact.attribute)}</div>
-          </div>
-          <div className="row">
-            <Tip content="Copy as an API call"><Button icon variant="ghost" onClick={copyCall} aria-label="Copy as an API call"><Code2 size={16} /></Button></Tip>
-            <Tip content={`Lineage graph of ${fact.entity}`}><Button icon variant="ghost" onClick={() => openGraph(fact.entity)} aria-label="Lineage graph"><Network size={16} /></Button></Tip>
-            {!history.derived && <Button variant="secondary" onClick={() => setRemember(true)}><Plus size={15} /> Add evidence</Button>}
-          </div>
-        </div>
-
-        <div className="reading">
-          <div className={`hero num${status === "disputed" ? " dispute" : status === "unknown" ? " unknown" : ""}`}>{hero}</div>
-          <div className="stack" style={{ gap: 6 }}>
             <div className="row">
-              {status === "accepted" && <Badge tone="accent">Accepted</Badge>}
-              {status === "disputed" && <Badge tone="bad">Disputed</Badge>}
-              {status === "unknown" && <Badge>No answer</Badge>}
-              {history.derived && <Badge tone="outline">Derived</Badge>}
-              {status === "accepted" && answer?.strength && <span className="muted small">{strengthLabel(answer.strength, sources)}</span>}
-              {status === "disputed" && answer && <span className="muted small">{disagreeing(answer)} sources disagree</span>}
-            </div>
-            <div className="muted small">
-              {reading ? <>{reading.exact === false ? "Seen since " : "Since "}{when(reading.from)}{reading.to ? ` · until ${when(reading.to)}` : ""}</> : "Nothing recorded for this moment."}
+              <Tip content="Copy as an API call"><Button icon variant="ghost" onClick={copyCall} aria-label="Copy as an API call"><Code2 size={16} /></Button></Tip>
+              <Tip content="Lineage graph"><Button icon variant="ghost" onClick={() => openGraph(fact.entity)} aria-label="Lineage graph"><Network size={16} /></Button></Tip>
+              {!history.derived && <Button variant="secondary" onClick={() => setRemember(true)}><Plus size={15} /> Add evidence</Button>}
             </div>
           </div>
-        </div>
+          <div className="reading">
+            <div className={`hero num${status === "disputed" ? " dispute" : status === "unknown" ? " unknown" : ""}`}>{hero}</div>
+            <div className="stack" style={{ gap: 6 }}>
+              <div className="row">
+                {status === "accepted" && <Badge tone="accent">Accepted</Badge>}
+                {status === "disputed" && <Badge tone="bad">Disputed</Badge>}
+                {status === "unknown" && <Badge tone={pending === "unverified" ? "warn" : "mute"}>{pending ? `${pending.charAt(0).toUpperCase()}${pending.slice(1)}` : "No answer"}</Badge>}
+                {history.derived && <Badge tone="outline">By a rule</Badge>}
+                {status === "accepted" && answer?.strength && <span className="muted small">{strengthLabel(answer.strength, answer.independent_sources)}</span>}
+                {status === "disputed" && answer && <span className="muted small">{disagreeing(answer)} sources disagree</span>}
+              </div>
+              <div className="muted small">
+                {reading ? <>{reading.exact === false ? "Seen since " : "Since "}{when(reading.from)}{reading.to ? ` · until ${when(reading.to)}` : ""}</>
+                  : pending === "unverified" ? "Evidence arrived, but none strong enough to establish a value."
+                  : pending === "hypothetical" ? "Only an assessment so far; it changes nothing until something confirms it."
+                  : pending === "plan" ? "Only a plan so far." : "Nothing recorded for this moment."}
+              </div>
+            </div>
+          </div>
+          <Properties fact={fact} history={history} answer={answer} catalog={catalog} compact />
+        </section>
 
-        <div className="clock-bar">
-          <Tip content="The moment you're asking about. Drag the blue line.">
-            <div className="clock-chip"><span className="swatch-line accent" />True at <b className="num">{when(t)}</b></div>
-          </Tip>
-          <Tip content="How much was known. Drag the playhead to replay.">
-            <div className="clock-chip"><span className="swatch-head" />Known at <b className="num">{atLatest ? "Latest" : when(k)}</b></div>
-          </Tip>
-          <div className="grow" />
-          <Button size="sm" variant="ghost" onClick={() => setPlaying((p) => !p)}>
-            {playing ? <Pause size={14} /> : <Play size={14} />} {playing ? "Pause" : "Replay"}
-          </Button>
-          <Button size="sm" variant="ghost" disabled={route.t === null && route.k === null} onClick={() => setTimes(null, null)}>
-            <RotateCcw size={14} /> Now
-          </Button>
-        </div>
+        <section className="card">
+          <div className="clock-bar">
+            <Tip content="The moment you're asking about. Drag the blue line.">
+              <div className="clock-chip"><span className="swatch-line" />True at <b className="num">{when(t)}</b></div>
+            </Tip>
+            <Tip content="How much was known. Drag the playhead to replay.">
+              <div className="clock-chip"><span className="swatch-head" />Known at <b className="num">{atLatest ? "Latest" : when(k)}</b></div>
+            </Tip>
+            <div className="grow" />
+            <Button size="sm" variant="ghost" onClick={() => setPlaying((p) => !p)}>
+              {playing ? <Pause size={14} /> : <Play size={14} />} {playing ? "Pause" : "Replay"}
+            </Button>
+            <Button size="sm" variant="ghost" disabled={route.t === null && route.k === null} onClick={() => setTimes(null, null)}>
+              <RotateCcw size={14} /> Now
+            </Button>
+          </div>
+          <div style={{ padding: "4px 8px 0" }}>
+            <TimeChart history={history} t={t} k={k} latest={latest}
+                       onChange={(nt, nk) => setTimes(nt === latest ? null : nt, nk >= latest ? null : nk)}
+                       onPick={(claim) => { setTab(history.derived ? "history" : "evidence"); setPicked(claim); }} />
+          </div>
+          <div className="legend">
+            <span><i className="key band" />Value being read</span>
+            <span><i className="key band old" />Other values</span>
+            {history.beliefs.some((b) => b.status === "disputed") && <span><i className="key band bad" />Disputed</span>}
+            <span><i className="key dot" />Supports</span>
+            {history.evidence.some((e) => toneOf(e) === "dispute") && <span><i className="key dot bad" />Disputes</span>}
+            {history.evidence.some((e) => toneOf(e) === "other") && <span><i className="key dot old" />Rejected or corrected</span>}
+            {history.evidence.some((e) => toneOf(e) === "plan") && <span><i className="key dot plan" />Plan</span>}
+          </div>
+        </section>
 
-        <div style={{ padding: "4px 8px 0" }}>
-          <TimeChart history={history} t={t} k={k} latest={latest}
-                     onChange={(nt, nk) => setTimes(nt === latest ? null : nt, nk >= latest ? null : nk)}
-                     onPick={(claim) => { setTab("evidence"); setPicked(claim); }} />
-        </div>
-        <div className="legend">
-          <span><i className="key band" />Value being read</span>
-          <span><i className="key band old" />Other values</span>
-          {history.beliefs.some((b) => b.status === "disputed") && <span><i className="key band bad" />Disputed</span>}
-          <span><i className="key dot" />Supports</span>
-          {history.evidence.some((e) => toneOf(e) === "dispute") && <span><i className="key dot bad" />Disputes</span>}
-          {history.evidence.some((e) => toneOf(e) === "other") && <span><i className="key dot old" />Rejected or corrected</span>}
-          {history.evidence.some((e) => toneOf(e) === "plan") && <span><i className="key dot plan" />Plan</span>}
-        </div>
+        <section className="card">
+          <Tabs.Root value={tab} onValueChange={setTab}>
+            <Tabs.List className="tabs" aria-label="Details">
+              <Tabs.Trigger className="tab" value="history">History <span className="count">{history.decisions.length}</span></Tabs.Trigger>
+              {!history.derived && (
+                <Tabs.Trigger className="tab" value="evidence">
+                  Evidence <span className="count">{atLatest ? history.evidence.length : `${known.length} of ${history.evidence.length}`}</span>
+                </Tabs.Trigger>
+              )}
+              {trail.length > 0 && <Tabs.Trigger className="tab" value="why">Why this answer <span className="count">{trail.length}</span></Tabs.Trigger>}
+            </Tabs.List>
+            <Tabs.Content value="history"><HistoryTimeline decisions={history.decisions} evidence={history.evidence} k={k} many={!!fact.member} /></Tabs.Content>
+            {!history.derived && <Tabs.Content value="evidence"><EvidenceList evidence={history.evidence} k={k} picked={picked} /></Tabs.Content>}
+            <Tabs.Content value="why"><HistoryTimeline decisions={trail} evidence={history.evidence} k={k} many={!!fact.member} /></Tabs.Content>
+          </Tabs.Root>
+        </section>
       </div>
-
-      {history.derived && history.derived_from.length > 0 && (
-        <div className="card derived-from">
-          <CornerDownRight size={16} color="var(--text-3)" />
-          <span className="muted">Worked out from</span>
-          {history.derived_from.map((p) => (
-            <button key={factId(p)} className="chip" onClick={() => openFact(p, route.t, route.k)}>
-              {attr(p.attribute)}{Object.keys(p.context).length > 0 && <span className="chip-ctx">{ctx(p.context)}</span>}
-              <ChevronRight size={13} />
-            </button>
-          ))}
-          {spec?.description && <span className="faint small truncate">{spec.description}</span>}
-        </div>
-      )}
-
-      <div className="card">
-        <Tabs.Root value={tab} onValueChange={setTab}>
-          <Tabs.List className="tabs" aria-label="Details">
-            {!history.derived && (
-              <Tabs.Trigger className="tab" value="evidence">
-                Evidence <span className="count">{atLatest ? history.evidence.length : `${known.length} of ${history.evidence.length}`}</span>
-              </Tabs.Trigger>
-            )}
-            <Tabs.Trigger className="tab" value="decisions">Decisions <span className="count">{history.decisions.length}</span></Tabs.Trigger>
-            {trail.length > 0 && <Tabs.Trigger className="tab" value="why">Why this answer <span className="count">{trail.length}</span></Tabs.Trigger>}
-          </Tabs.List>
-          {!history.derived && (
-            <Tabs.Content value="evidence">
-              <EvidenceList evidence={history.evidence} k={k} picked={picked} />
-            </Tabs.Content>
-          )}
-          <Tabs.Content value="decisions"><DecisionList decisions={[...history.decisions].reverse()} /></Tabs.Content>
-          <Tabs.Content value="why"><DecisionList decisions={trail} /></Tabs.Content>
-        </Tabs.Root>
-      </div>
-    </div>
+      <aside className="fact-side"><Properties fact={fact} history={history} answer={answer} catalog={catalog} /></aside>
+    </>
   );
 }
 
@@ -266,6 +377,191 @@ function strengthLabel(strength: string, sources: number | null) {
   return n > 0 ? `${s.charAt(0).toUpperCase()}${s.slice(1)} · ${n} independent source${n === 1 ? "" : "s"}` : s;
 }
 
+/* ------------------------------------------------------------ properties */
+function Properties({ fact, history, answer, catalog, compact }: { fact: FactRef; history: History; answer: Answer | null; catalog: Catalog; compact?: boolean }) {
+  const { openFact, openGraph } = useMesh();
+  const spec = catalog.attributes.find((a) => a.name === fact.attribute);
+  const subject = catalog.subjects.find((s) => s.entity === fact.entity);
+  const changes = history.decisions.filter((d) => ["record", "replace", "modify"].includes(d.action));
+  const last = changes.at(-1);
+  const sources = new Set(history.evidence.map((e) => e.source));
+  const support = history.evidence.filter((e) => e.status === "accepted" || e.status === "corroborating").length;
+  // conclusions this fact feeds: derived attributes whose premise it is, on the same subject and context
+  const feeds = (subject?.facts ?? []).filter((f) => f.derived && catalog.attributes.find((a) => a.name === f.attribute)?.derived_from.includes(fact.attribute)
+                                                && ctx(f.context) === ctx(fact.context));
+  const rows: [string, ReactNode][] = [
+    ["Evidence", <>{num(history.evidence.length)}{history.evidence.length > 0 && <span className="faint"> · {num(support)} support</span>}</>],
+    ["Sources", <>{num(sources.size)}{answer?.independent_sources ? <span className="faint"> · {answer.independent_sources} independent</span> : null}</>],
+    ["Decisions", <>{num(history.decisions.length)}<span className="faint"> · {num(changes.length)} changed it</span></>],
+    ["Last change", last ? <Tip content={when(last.at)}><span>{short(last.at)} · {last.source ?? ""}</span></Tip> : "—"],
+  ];
+  if (compact) {
+    return (
+      <div className="props-strip">
+        {rows.map(([k, v]) => <div key={k}><span>{k}</span><b>{v}</b></div>)}
+      </div>
+    );
+  }
+  return (
+    <div className="card props">
+      <div className="props-head">Properties</div>
+      <dl className="props-list">
+        {rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+        <div><dt>Subject</dt><dd><button className="crumb-link" onClick={() => openGraph(fact.entity)}>{subject?.name ?? fact.entity}</button><span className="faint"> · {typeLabel(subject?.type, false)}</span></dd></div>
+        {spec && !spec.derived && (
+          <div><dt>Rules</dt><dd className="rules">
+            <span>counts from weight <b>{spec.thresholds.counts}</b></span>
+            <span>sets a first value at <b>{spec.thresholds.first_value}</b></span>
+            <span>changes it at <b>{spec.thresholds.change}</b></span>
+          </dd></div>
+        )}
+        {spec?.required_context && spec.required_context.length > 0 && <div><dt>Needs</dt><dd>{spec.required_context.join(", ")}</dd></div>}
+      </dl>
+      {history.derived && history.derived_from.length > 0 && (
+        <div className="props-links">
+          <div className="props-sub">Worked out from</div>
+          {history.derived_from.map((p) => (
+            <button key={factId(p)} className="link-row" onClick={() => openFact(p)}><CornerDownRight size={13} />{attr(p.attribute)}<ChevronRight size={13} /></button>
+          ))}
+        </div>
+      )}
+      {feeds.length > 0 && (
+        <div className="props-links">
+          <div className="props-sub">Feeds</div>
+          {feeds.map((f) => (
+            <button key={f.attribute} className="link-row" onClick={() => openFact(refOf(fact.entity, f))}>
+              {attr(f.attribute)}<span className={`link-val${f.value === true ? " warn" : ""}`}>{value(f.value)}</span><ChevronRight size={13} />
+            </button>
+          ))}
+        </div>
+      )}
+      {spec?.description && <p className="props-note">{spec.description}</p>}
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------- history */
+const ACTION_ICON: Record<string, typeof Check> = {
+  record: Plus, replace: ArrowRightLeft, modify: PencilLine, corroborate: Check, coexist: Layers, reject: X, defer: Hourglass,
+};
+type Step = { d: Decision; e?: Exhibit; before?: unknown; after?: unknown };
+type Entry = { kind: "step"; step: Step } | { kind: "group"; steps: Step[] };
+
+/** Decisions in time order, each with its evidence and what the value was before and after. */
+function steps(decisions: Decision[], evidence: Exhibit[]): Step[] {
+  const byClaim = new Map(evidence.map((e) => [e.claim, e]));
+  let current: unknown = undefined;
+  return [...decisions].sort((a, b) => a.seq - b.seq).map((d) => {
+    const e = d.claim ? byClaim.get(d.claim) : undefined;
+    const before = current;
+    if (e && ["record", "replace", "modify"].includes(d.action) && e.status !== "plan") current = e.value;
+    return { d, e, before, after: current };
+  });
+}
+
+/** Days, newest first; three or more confirmations in a row fold into one line. */
+function entries(list: Step[]): [number, Entry[]][] {
+  const days = new Map<number, Step[]>();
+  for (const s of [...list].reverse()) days.set(dayStart(ms(s.d.at)), [...(days.get(dayStart(ms(s.d.at))) ?? []), s]);
+  return [...days.entries()].map(([day, items]) => {
+    const out: Entry[] = [];
+    for (const s of items) {
+      const prev = out.at(-1);
+      if (s.d.action === "corroborate" && prev) {
+        if (prev.kind === "group") { prev.steps.push(s); continue; }
+        if (prev.kind === "step" && prev.step.d.action === "corroborate") { out[out.length - 1] = { kind: "group", steps: [prev.step, s] }; continue; }
+      }
+      out.push({ kind: "step", step: s });
+    }
+    // a pair of confirmations reads fine on its own
+    return [day, out.flatMap((x): Entry[] => (x.kind === "group" && x.steps.length < 3 ? x.steps.map((step) => ({ kind: "step", step })) : [x]))];
+  });
+}
+
+function HistoryTimeline({ decisions, evidence, k, many = false }: { decisions: Decision[]; evidence: Exhibit[]; k: number; many?: boolean }) {
+  const list = useMemo(() => entries(steps(decisions, evidence)), [decisions, evidence]);
+  if (!decisions.length) return <Empty icon={<ListTree size={18} />} title="No decisions" />;
+  return (
+    <div className="history" role="list">
+      {list.map(([day, items]) => (
+        <section key={day} className="history-day">
+          <div className="history-date">{dayOf(day)}</div>
+          {items.map((item) => item.kind === "step"
+            ? <StepItem key={item.step.d.seq} step={item.step} later={ms(item.step.d.at) > k} many={many} />
+            : <GroupItem key={item.steps[0].d.seq} steps={item.steps} k={k} many={many} />)}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function headline(s: Step, many: boolean): ReactNode {
+  const show = (x: unknown) => (many ? (x === false ? "removed" : "present") : value(x));
+  const v = s.e ? show(s.e.value) : s.d.value !== undefined ? show(s.d.value) : null;
+  switch (s.d.action) {
+    case "record": return <>Recorded {v && <span className="val">{v}</span>}</>;
+    case "replace": return <>Changed {s.before !== undefined && <><span className="val old">{show(s.before)}</span><span className="arrow">→</span></>}{v && <span className="val">{v}</span>}</>;
+    case "modify": return <>Corrected {s.before !== undefined && s.before !== s.e?.value && <><span className="val old">{show(s.before)}</span><span className="arrow">→</span></>}{v && <span className="val">{v}</span>}</>;
+    case "corroborate": return <>Confirmed {v && <span className="val">{v}</span>}</>;
+    case "coexist": return <>{s.e?.status === "plan" ? "Plan noted" : s.e?.status === "hypothetical" ? "Assessment noted" : "Kept alongside"} {v && <span className="val">{v}</span>}</>;
+    case "reject": return <>Rejected {v && <span className="val struck">{v}</span>}</>;
+    case "defer": return <>{s.d.rule === "D-DEFER-SCOPE" ? "Question" : s.d.rule === "D-DEFER-DISPUTE" ? "Dispute" : "Set aside"} {v && <span className="val">{v}</span>}</>;
+    default: return ACTION[s.d.action]?.label ?? s.d.action;
+  }
+}
+
+function StepItem({ step, later, many }: { step: Step; later: boolean; many: boolean }) {
+  const [open, setOpen] = useState(false);
+  const { d, e } = step;
+  const a = ACTION[d.action] ?? { label: d.action, tone: "mute" as Tone };
+  const Icon = d.rule === "D-DEFER-SCOPE" ? CircleHelp : ACTION_ICON[d.action] ?? Check;
+  const quote = e?.text ?? d.text;
+  return (
+    <div className={`hx${later ? " later" : ""}${["replace", "modify"].includes(d.action) ? " major" : ""}`} role="listitem">
+      <span className={`hx-node ${a.tone}`}><Icon size={13} strokeWidth={2} /></span>
+      <div className="hx-body">
+        <div className="hx-head">
+          <span className="hx-title">{headline(step, many)}</span>
+          <Tip content={when(d.at)}><span className="hx-time num">{timeOf(ms(d.at))}</span></Tip>
+        </div>
+        <div className="hx-source">
+          <SourceIcon kind={d.source_kind} size={13} />
+          <span>{d.source ?? e?.source_name ?? ""}</span>
+          {e && <span className="faint">· {kindLabel(e.source_kind)} · weight {e.authority}</span>}
+          {e && STATUS[e.status] && <span className="faint">· {STATUS[e.status].label.toLowerCase()}</span>}
+        </div>
+        {quote && <div className="quote-block">“{quote}”</div>}
+        <button className="hx-why" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{summary(d.reason)}
+        </button>
+        {open && (
+          <div className="hx-more">
+            <p>{d.reason}</p>
+            {d.effects.length > 0 && <ul className="effects">{d.effects.map((fx, i) => <li key={i}>{fx}</li>)}</ul>}
+            <div className="faint small mono">{d.rule} · {d.observation}</div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function GroupItem({ steps: list, k, many }: { steps: Step[]; k: number; many: boolean }) {
+  const [open, setOpen] = useState(false);
+  const names = [...new Set(list.map((s) => s.d.source ?? s.e?.source_name ?? ""))];
+  const v = list[0].e ? (many ? (list[0].e.value === false ? "removed" : "present") : value(list[0].e.value)) : "";
+  if (open) return <>{list.map((s) => <StepItem key={s.d.seq} step={s} later={ms(s.d.at) > k} many={many} />)}</>;
+  return (
+    <div className="hx folded" role="listitem">
+      <span className="hx-node ok"><Check size={13} strokeWidth={2} /></span>
+      <button className="hx-body hx-fold" onClick={() => setOpen(true)}>
+        <span className="hx-title">Confirmed {list.length} times {v && <span className="val">{v}</span>}</span>
+        <span className="hx-source">{names.slice(0, 3).join(", ")}{names.length > 3 ? ` and ${names.length - 3} more` : ""} · {timeOf(ms(list.at(-1)!.d.at))}–{timeOf(ms(list[0].d.at))} · show all</span>
+      </button>
+    </div>
+  );
+}
+
 /* -------------------------------------------------------------- evidence */
 function EvidenceList({ evidence, k, picked }: { evidence: Exhibit[]; k: number; picked: string | null }) {
   const [open, setOpen] = useState<string | null>(picked);
@@ -273,7 +569,7 @@ function EvidenceList({ evidence, k, picked }: { evidence: Exhibit[]; k: number;
   const rows = [...evidence].sort((a, b) => ms(b.recorded_at) - ms(a.recorded_at));
   if (!rows.length) return <Empty icon={<ListTree size={18} />} title="No evidence" />;
   return (
-    <div>
+    <div className="evidence">
       {rows.map((e) => {
         const s = STATUS[e.status] ?? { label: e.status, tone: "mute" as Tone };
         const later = ms(e.recorded_at) > k;
@@ -287,8 +583,8 @@ function EvidenceList({ evidence, k, picked }: { evidence: Exhibit[]; k: number;
                 <span className="faint small">{kindLabel(e.source_kind)} · weight {e.authority}</span>
               </span>
               <span className="chip static">{e.kind === "planned" ? "→ " : ""}{value(e.value)}</span>
-              <span style={{ width: 104, display: "flex", justifyContent: "flex-end" }}><Badge tone={s.tone}>{s.label}</Badge></span>
-              <Tip content={when(e.recorded_at)}><span className="faint small num" style={{ width: 72, textAlign: "right" }}>{short(e.recorded_at)}</span></Tip>
+              <span className="evidence-status"><Badge tone={s.tone}>{s.label}</Badge></span>
+              <Tip content={when(e.recorded_at)}><span className="faint small num evidence-time">{short(e.recorded_at)}</span></Tip>
               {expanded ? <ChevronDown size={15} color="var(--text-3)" /> : <ChevronRight size={15} color="var(--text-3)" />}
             </button>
             {expanded && (
@@ -310,36 +606,7 @@ function EvidenceList({ evidence, k, picked }: { evidence: Exhibit[]; k: number;
 }
 
 /* ------------------------------------------------------------- decisions */
+/** A plain list of decisions (used where there is no fact history to join them with). */
 export function DecisionList({ decisions }: { decisions: Decision[] }) {
-  const [open, setOpen] = useState<number | null>(null);
-  if (!decisions.length) return <Empty icon={<ListTree size={18} />} title="No decisions" />;
-  return (
-    <div className="timeline">
-      {decisions.map((d) => {
-        const a = ACTION[d.action] ?? { label: d.action, tone: "mute" as Tone };
-        const expanded = open === d.seq;
-        return (
-          <div key={d.seq} className="timeline-item">
-            <span className={`tl-node ${a.tone}`}><span className="tl-dot" /></span>
-            <div style={{ minWidth: 0 }}>
-              <button className="decision-head" onClick={() => setOpen(expanded ? null : d.seq)} aria-expanded={expanded}>
-                <Badge tone={a.tone}>{a.label}</Badge>
-                <span className="truncate grow">{summary(d.reason)}</span>
-                <span className="faint small num" style={{ whiteSpace: "nowrap" }}>{d.source ?? ""} · {short(d.at)}</span>
-              </button>
-              {expanded && (
-                <div className="reason">
-                  <p style={{ margin: 0 }}>{d.reason}</p>
-                  {d.effects.length > 0 && (
-                    <ul className="effects">{d.effects.map((fx, i) => <li key={i}>{fx}</li>)}</ul>
-                  )}
-                  <div className="faint small mono" style={{ marginTop: 6 }}>{d.rule} · {d.observation}</div>
-                </div>
-              )}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
+  return <HistoryTimeline decisions={decisions} evidence={[]} k={Infinity} />;
 }

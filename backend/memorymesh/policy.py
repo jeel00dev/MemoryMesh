@@ -29,6 +29,7 @@ class SourceKind(BaseModel):
 class AttributeSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    label: str = ""  # how people read the attribute's name; defaults to its last segment
     description: str = ""
     entity_type: str | None = None
     cardinality: Literal["one", "many"] = "one"

@@ -1,41 +1,86 @@
+// Activity: every decision, newest first, grouped by day. Pages are fetched from the server as you scroll,
+// so a memory with thousands of decisions stays fast; filters and search run on the server too.
 import { ArrowUpRight, ChevronDown, ChevronRight, GitCommitVertical, Inbox, Search } from "lucide-react";
-import { useMemo, useState } from "react";
-import type { Decision, Message } from "../api";
-import { ACTION, attr, ctx, dayOf, dayStart, ms, short, summary, timeOf, when, type Tone } from "../lib/format";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type Decision, type Message } from "../api";
+import { ACTION, attr, ctx, dayOf, dayStart, ms, num, short, stated, summary, timeOf, when, type Tone } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { SourceIcon } from "../ui/brand";
 import { Badge, Button, Empty, Tip } from "../ui/kit";
 
+const PAGE = 120;
 const FILTERS: { id: string; label: string; actions: string[] | null }[] = [
   { id: "all", label: "All", actions: null },
   { id: "changes", label: "Changes", actions: ["record", "replace", "modify"] },
-  { id: "confirmations", label: "Confirmations", actions: ["corroborate"] },
+  { id: "confirmations", label: "Confirmations", actions: ["corroborate", "coexist"] },
   { id: "attention", label: "Needs attention", actions: ["defer"] },
   { id: "rejected", label: "Rejected", actions: ["reject"] },
 ];
 
 export function ActivityPage() {
-  const { decisions, inbox } = useMesh();
+  const { route, version, inbox, catalog } = useMesh();
+  const memory = route.memory!;
   const [filter, setFilter] = useState("all");
   const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  const [rows, setRows] = useState<Decision[] | null>(null);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
+  const actions = FILTERS.find((f) => f.id === filter)?.actions ?? undefined;
+  const names = useMemo(() => new Map((catalog?.subjects ?? []).map((s) => [s.entity, s.name])), [catalog]);
 
-  const shown = useMemo(() => {
-    const actions = FILTERS.find((f) => f.id === filter)?.actions;
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return decisions.filter((d) => (!actions || actions.includes(d.action)) &&
-      words.every((w) => `${d.fact?.entity ?? ""} ${d.fact ? attr(d.fact.attribute) : ""} ${d.source ?? ""} ${d.reason}`.toLowerCase().includes(w)));
-  }, [decisions, filter, q]);
+  useEffect(() => {
+    const id = window.setTimeout(() => setQuery(q.trim()), 250);
+    return () => window.clearTimeout(id);
+  }, [q]);
+
+  // The first page, again whenever the filter, the search or the memory changes.
+  useEffect(() => {
+    let live = true;
+    setBusy(true);
+    api.ledger(memory, { limit: PAGE, actions, q: query || undefined }).then((r) => {
+      if (!live) return;
+      setRows(r.decisions);
+      setCounts(r.counts);
+      setDone(r.decisions.length < PAGE);
+      setBusy(false);
+    }).catch(() => live && setBusy(false));
+    return () => { live = false; };
+  }, [memory, filter, query, version]);
+
+  const more = () => {
+    if (!rows?.length || done || busy) return;
+    setBusy(true);
+    api.ledger(memory, { limit: PAGE, before: rows[rows.length - 1].seq, actions, q: query || undefined }).then((r) => {
+      setRows((all) => [...(all ?? []), ...r.decisions.filter((d) => !all?.some((x) => x.seq === d.seq))]);
+      setDone(r.decisions.length < PAGE);
+      setBusy(false);
+    }).catch(() => setBusy(false));
+  };
+
+  // Load the next page when the end of the list scrolls into view.
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = end.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => e.isIntersecting && more(), { rootMargin: "600px" });
+    io.observe(el);
+    return () => io.disconnect();
+  });
 
   const days = useMemo(() => {
     const groups = new Map<number, Decision[]>();
-    for (const d of shown) {
+    for (const d of rows ?? []) {
       const key = dayStart(ms(d.at));
       groups.set(key, [...(groups.get(key) ?? []), d]);
     }
     return [...groups.entries()].sort((a, b) => b[0] - a[0]);
-  }, [shown]);
+  }, [rows]);
 
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const countOf = (f: (typeof FILTERS)[number]) => (f.actions ? f.actions.reduce((n, a) => n + (counts[a] ?? 0), 0) : total);
   const pending = inbox.filter((m) => m.status !== "done");
 
   return (
@@ -45,32 +90,37 @@ export function ActivityPage() {
         <div className="segmented" role="tablist" aria-label="Filter decisions">
           {FILTERS.map((f) => (
             <button key={f.id} role="tab" aria-selected={filter === f.id} onClick={() => setFilter(f.id)}>
-              {f.label}
-              <span className="count">{f.actions ? decisions.filter((d) => f.actions!.includes(d.action)).length : decisions.length}</span>
+              {f.label}<span className="count">{num(countOf(f))}</span>
             </button>
           ))}
         </div>
         <div className="grow" />
-        <div className="search" style={{ width: 260 }}>
+        <div className="search" style={{ width: 280 }}>
           <Search size={15} />
-          <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by subject or source" aria-label="Filter decisions" />
+          <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by subject, source or reason" aria-label="Filter decisions" />
         </div>
       </div>
 
-      <div className="card" style={{ overflow: "clip" }}>
-        {days.length === 0 && <Empty icon={<GitCommitVertical size={18} />} title="No decisions here" />}
+      <div className="card" style={{ overflow: "clip" }} role="log" aria-live="polite" aria-busy={busy}>
+        {rows === null && <div className="skeleton" style={{ height: 320 }} />}
+        {rows !== null && days.length === 0 && <Empty icon={<GitCommitVertical size={18} />} title="No decisions here" />}
         {days.map(([day, items]) => (
           <section key={day}>
-            <div className="day-head"><span>{dayOf(day)}</span><span className="faint">{items.length}</span></div>
-            {items.map((d) => <Row key={d.seq} d={d} open={open === d.seq} onToggle={() => setOpen(open === d.seq ? null : d.seq)} />)}
+            <div className="day-head"><span>{dayOf(day)}</span><span className="faint num">{num(items.length)}{!done && day === days[days.length - 1][0] ? "+" : ""}</span></div>
+            {items.map((d) => <Row key={d.seq} d={d} name={d.fact ? names.get(d.fact.entity) : undefined}
+                                   open={open === d.seq} onToggle={() => setOpen(open === d.seq ? null : d.seq)} />)}
           </section>
         ))}
+        <div ref={end} className="list-end">
+          {rows !== null && rows.length > 0 && (done ? <span className="faint small">{num(rows.length)} decision{rows.length === 1 ? "" : "s"} · the start of this memory</span>
+            : <Button size="sm" variant="ghost" onClick={more} disabled={busy}>{busy ? "Loading…" : "Load more"}</Button>)}
+        </div>
       </div>
     </>
   );
 }
 
-function Row({ d, open, onToggle }: { d: Decision; open: boolean; onToggle: () => void }) {
+function Row({ d, name, open, onToggle }: { d: Decision; name?: string; open: boolean; onToggle: () => void }) {
   const { openFact } = useMesh();
   const a = ACTION[d.action] ?? { label: d.action, tone: "mute" as Tone };
   return (
@@ -79,11 +129,14 @@ function Row({ d, open, onToggle }: { d: Decision; open: boolean; onToggle: () =
         <Tip content={when(d.at)}><span className="faint num activity-time">{timeOf(ms(d.at))}</span></Tip>
         <SourceIcon kind={d.source_kind} name={d.source ?? undefined} size={14} />
         <span className="activity-subject truncate">
-          <b>{d.fact?.entity ?? "—"}</b>
+          <b>{name ?? d.fact?.entity ?? "—"}</b>
           {d.fact && <span className="muted"> · {attr(d.fact.attribute)}{Object.keys(d.fact.context).length ? ` · ${ctx(d.fact.context)}` : ""}{d.fact.member ? ` · ${d.fact.member}` : ""}</span>}
         </span>
         <span className="activity-badge"><Badge tone={a.tone}>{a.label}</Badge></span>
-        <span className="truncate muted grow">{summary(d.reason)}</span>
+        <span className="activity-what truncate">
+          {d.value !== undefined && <span className={`val sm${d.action === "reject" ? " struck" : ""}`}>{stated(d.value, d.fact?.member)}</span>}
+          <span className="muted">{summary(d.reason)}</span>
+        </span>
         {open ? <ChevronDown size={15} color="var(--text-3)" /> : <ChevronRight size={15} color="var(--text-3)" />}
       </button>
       {open && (

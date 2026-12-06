@@ -4,11 +4,11 @@
 //   One subject: sources → evidence (copies, amendments and withdrawals one column further right) → facts →
 //   conclusions. Every claim is an output socket on its evidence, coloured by its status.
 // Drag the canvas to pan, scroll to zoom, drag a node by its header; hover or focus traces a chain; click selects.
-import { ArrowUpRight, ChevronDown, Flag, Maximize2, Minus, Network, Plus, TriangleAlert, X } from "lucide-react";
-import { DropdownMenu } from "radix-ui";
+import { ArrowUpRight, ChevronDown, Flag, Maximize2, Minus, Network, Plus, Search, TriangleAlert, X } from "lucide-react";
+import { Popover } from "radix-ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { api, type Catalog, type Lineage, type LineageFact, type MemoryGraph } from "../api";
-import { attr, ctx, short, stamp, STATUS, value, when, type Tone } from "../lib/format";
+import { attr, ctx, num, short, stamp, STATUS, typeLabel, typeRank, value, when, type Tone } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { kindLabel, SourceIcon } from "../ui/brand";
 import { Badge, Button, Tip } from "../ui/kit";
@@ -49,8 +49,9 @@ const rowHeight = (r: Row) => (r.kind === "text" ? TEXT : r.kind === "value" ? V
 const nodeHeight = (n: BoardNode) => HEAD + BODY_PAD * 2 + n.rows.reduce((h, r) => h + rowHeight(r), 0);
 type Box = { x: number; y: number; w: number; h: number };
 
-/** Columns left to right; `sequence` says which columns are stacked first and which follow their neighbours. */
-function layout(nodes: BoardNode[], wires: Wire[], sequence: number[], gapX: number, gapY: number) {
+/** Columns left to right; `sequence` says which columns are stacked first and which follow their neighbours.
+ *  With `stack`, every column keeps its given order and the columns are centred on the tallest one. */
+function layout(nodes: BoardNode[], wires: Wire[], sequence: number[], gapX: number, gapY: number, stack = false) {
   const owner = new Map<string, string>();
   for (const n of nodes) for (const r of n.rows) if ("socket" in r) owner.set(r.socket, n.id);
   const neighbours = new Map<string, string[]>();
@@ -75,7 +76,7 @@ function layout(nodes: BoardNode[], wires: Wire[], sequence: number[], gapX: num
       const ys = (neighbours.get(n.id) ?? []).map((id) => pos.get(id)).filter((b): b is Box => !!b).map((b) => b.y + b.h / 2);
       return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : null;
     };
-    const placedAny = members.some((n) => centre(n) !== null);
+    const placedAny = !stack && members.some((n) => centre(n) !== null);
     const ordered = placedAny ? [...members].sort((a, b) => (centre(a) ?? 0) - (centre(b) ?? 0)) : members;
     let bottom = -Infinity;
     for (const n of ordered) {
@@ -84,6 +85,14 @@ function layout(nodes: BoardNode[], wires: Wire[], sequence: number[], gapX: num
       const y = bottom === -Infinity ? want : Math.max(want, bottom + gapY);
       pos.set(n.id, { x: xs.get(c)!, y, w: n.width, h });
       bottom = y + h;
+    }
+  }
+  if (stack) {
+    const height = (c: number) => Math.max(...nodes.filter((n) => n.column === c).map((n) => pos.get(n.id)!.y + pos.get(n.id)!.h));
+    const tallest = Math.max(...columns.map(height));
+    for (const n of nodes) {
+      const b = pos.get(n.id)!;
+      pos.set(n.id, { ...b, y: b.y + (tallest - height(n.column)) / 2 });
     }
   }
   const boxes = [...pos.values()];
@@ -118,13 +127,13 @@ function related(wires: Wire[], owner: Map<string, string>, id: string, transiti
 type View = { x: number; y: number; k: number };
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-function Board({ nodes, wires, sequence, gapX, gapY = 16, transitive, calm, selected, onSelect, onOpen, toolbar, inspector }: {
+function Board({ nodes, wires, sequence, gapX, gapY = 16, transitive, calm, selected, onSelect, onOpen, toolbar, inspector, note, stack }: {
   nodes: BoardNode[]; wires: Wire[]; sequence: number[]; gapX: number; gapY?: number; transitive: boolean; calm?: boolean;
   selected: string | null; onSelect: (id: string | null) => void; onOpen?: (id: string) => void;
-  toolbar: ReactNode; inspector: ReactNode;
+  toolbar: ReactNode; inspector: ReactNode; note?: string; stack?: boolean;
 }) {
   const board = useRef<HTMLDivElement>(null);
-  const { pos, owner, bounds } = useMemo(() => layout(nodes, wires, sequence, gapX, gapY), [nodes, wires, sequence, gapX, gapY]);
+  const { pos, owner, bounds } = useMemo(() => layout(nodes, wires, sequence, gapX, gapY, stack), [nodes, wires, sequence, gapX, gapY, stack]);
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
   const [moved, setMoved] = useState<Record<string, { dx: number; dy: number }>>({});
   const [hover, setHover] = useState<string | null>(null);
@@ -136,8 +145,9 @@ function Board({ nodes, wires, sequence, gapX, gapY = 16, transitive, calm, sele
     const W = el.clientWidth, H = el.clientHeight;
     const padL = 40, padR = 40, padT = 72, padB = 64;
     const bw = bounds.maxX - bounds.minX, bh = bounds.maxY - bounds.minY;
-    // Start readable: below 70% the text is too small, so a large graph overflows and is panned instead.
-    const k = clamp(Math.min((W - padL - padR) / bw, (H - padT - padB) / bh), 0.7, 1.05);
+    // Start readable: a board that fits at 60% or more is shown whole; a larger one starts at 70% and is panned.
+    const want = Math.min((W - padL - padR) / bw, (H - padT - padB) / bh);
+    const k = want >= 0.6 ? Math.min(want, 1.05) : 0.7;
     setView({ k, x: padL + Math.max(0, (W - padL - padR - bw * k) / 2) - bounds.minX * k,
               y: padT + Math.max(0, (H - padT - padB - bh * k) / 2) - bounds.minY * k });
   }, [bounds]);
@@ -298,6 +308,7 @@ function Board({ nodes, wires, sequence, gapX, gapY = 16, transitive, calm, sele
         <Tip content="Zoom in"><button onClick={() => zoomBy(1.2)} aria-label="Zoom in"><Plus size={15} /></button></Tip>
         <span className="zoom-sep" />
         <Tip content="Fit to view"><button onClick={() => { setMoved({}); fit(); }} aria-label="Fit to view"><Maximize2 size={14} /></button></Tip>
+        {note && <><span className="zoom-sep" /><span className="zoom-note">{note}</span></>}
       </div>
       <div className="board-float bottom-right legend-card" onPointerDown={(e) => e.stopPropagation()}>
         {LEGEND.filter(([t]) => tones.includes(t)).map(([t, label]) => (
@@ -309,10 +320,13 @@ function Board({ nodes, wires, sequence, gapX, gapY = 16, transitive, calm, sele
 }
 
 /* ------------------------------------------------------------------ page */
+// route.subject is an entity (its lineage), "type:<type>" (one kind of subject) or empty (the whole memory).
 export function GraphPage() {
   const { route, catalog, openGraph, version } = useMesh();
   const memory = route.memory!;
-  const subject = route.subject;
+  const target = route.subject;
+  const kind = target?.startsWith("type:") ? target.slice(5) : null;
+  const subject = target && !kind ? target : null;
   const [graph, setGraph] = useState<MemoryGraph | null>(null);
   const [lineage, setLineage] = useState<Lineage | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -332,61 +346,165 @@ export function GraphPage() {
   }, [memory, subject, version]);
 
   if (!catalog) return <Loading />;
+  const subjectType = subject ? catalog.subjects.find((s) => s.entity === subject)?.type ?? null : kind;
+  const kinds = new Set(catalog.subjects.map((s) => s.type)).size;
   const toolbar = (
     <div className="crumbs">
-      <button className={`crumb${subject ? "" : " current"}`} onClick={() => openGraph(null)}><Network size={15} /> Whole memory</button>
+      <button className={`crumb${target ? "" : " current"}`} onClick={() => openGraph(null)}><Network size={15} /> Whole memory</button>
+      {kinds > 1 && subjectType && (
+        <>
+          <span className="crumb-sep">/</span>
+          <button className={`crumb${kind ? " current" : ""}`} onClick={() => openGraph(`type:${subjectType}`)}>{typeLabel(subjectType)}</button>
+        </>
+      )}
       <span className="crumb-sep">/</span>
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button className={`crumb${subject ? " current" : " placeholder"}`}>{subject ?? "Open a subject"}<ChevronDown size={14} /></button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content className="menu" align="start" sideOffset={6}>
-            {catalog.subjects.map((s) => (
-              <DropdownMenu.Item key={s.entity} className="menu-item" onSelect={() => openGraph(s.entity)}>{s.name}</DropdownMenu.Item>
-            ))}
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
+      <SubjectPicker catalog={catalog} current={subject} type={subjectType} onPick={(e) => openGraph(e)} />
     </div>
   );
 
   if (error) return <div className="board board-empty"><div className="board-float top-left">{toolbar}</div><p>{error}</p></div>;
   if (subject) return lineage ? <SubjectBoard lineage={lineage} catalog={catalog} selected={selected} onSelect={setSelected} toolbar={toolbar} />
                               : <div className="board skeleton" />;
-  return graph ? <MemoryBoard graph={graph} catalog={catalog} selected={selected} onSelect={setSelected} toolbar={toolbar} />
+  return graph ? <MemoryBoard graph={graph} catalog={catalog} kind={kind} selected={selected} onSelect={setSelected} toolbar={toolbar} />
                : <div className="board skeleton" />;
 }
 
+/** Find any subject by name: a search field over every subject, at most 60 results. */
+function SubjectPicker({ catalog, current, type, onPick }: { catalog: Catalog; current: string | null; type: string | null; onPick: (entity: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const name = current ? catalog.subjects.find((s) => s.entity === current)?.name ?? current : null;
+  const hits = useMemo(() => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const pool = [...catalog.subjects].sort((a, b) => Number(b.type === type) - Number(a.type === type) || typeRank(a.type) - typeRank(b.type));
+    return pool.filter((s) => words.every((w) => `${s.entity} ${s.name}`.toLowerCase().includes(w))).slice(0, 60);
+  }, [catalog, q, type]);
+  return (
+    <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (!o) setQ(""); }}>
+      <Popover.Trigger asChild>
+        <button className={`crumb${current ? " current" : " placeholder"}`}>{name ?? "Open a subject"}<ChevronDown size={14} /></button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content className="menu picker" align="start" sideOffset={6} onOpenAutoFocus={(e) => e.preventDefault()}>
+          <div className="search picker-search">
+            <Search size={15} />
+            <input className="input" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${num(catalog.subjects.length)} subjects`}
+                   onKeyDown={(e) => { if (e.key === "Enter" && hits[0]) { onPick(hits[0].entity); setOpen(false); } }} aria-label="Search subjects" />
+          </div>
+          <div className="picker-list">
+            {hits.length === 0 && <div className="empty small">No subject matches.</div>}
+            {hits.map((s) => (
+              <button key={s.entity} className="menu-item" onClick={() => { onPick(s.entity); setOpen(false); }}>
+                <span className="truncate">{s.name}</span><span className="picker-type">{typeLabel(s.type, false)}</span>
+              </button>
+            ))}
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
 /* ---------------------------------------------------------- whole memory */
-function MemoryBoard({ graph, catalog, selected, onSelect, toolbar }: {
-  graph: MemoryGraph; catalog: Catalog; selected: string | null; onSelect: (id: string | null) => void; toolbar: ReactNode;
+const GROUP_ABOVE = 40; // more subjects than this: the whole memory shows kinds of subject, not subjects
+const CAP = 40; // subjects drawn on a board; the rest are one node, reachable through the search
+
+/** Wire width from a claim count: thin for one claim, at most 6px for the largest link on the board. */
+const wireWidth = (claims: number, max: number) => 1.5 + 4.5 * (Math.log10(claims + 1) / Math.log10(Math.max(2, max) + 1));
+
+function MemoryBoard({ graph, catalog, kind, selected, onSelect, toolbar }: {
+  graph: MemoryGraph; catalog: Catalog; kind: string | null; selected: string | null; onSelect: (id: string | null) => void; toolbar: ReactNode;
 }) {
   const { openGraph } = useMesh();
-  const { nodes, wires } = useMemo(() => {
+  const grouped = kind === null && graph.subjects.length > GROUP_ABOVE;
+  const { nodes, wires, hidden } = useMemo(() => {
     const bySubject = new Map(catalog.subjects.map((s) => [s.entity, s]));
+    const typeOf = new Map(graph.subjects.map((s) => [s.entity, s.type ?? ""]));
+    const sourceNode = (s: MemoryGraph["sources"][number], claims: number): BoardNode => ({
+      id: `src:${s.id}`, type: "source", column: 0, width: 232, label: `${s.name}, weight ${s.authority}`,
+      title: <><SourceIcon kind={s.kind} size={14} />{s.name}</>,
+      rows: [
+        { kind: "line", content: <span className="muted">{kindLabel(s.kind)} · weight {s.authority}</span> },
+        { kind: "out", socket: `src:${s.id}>`, tone: "said", label: <>{num(claims)} claim{claims === 1 ? "" : "s"}</> },
+      ],
+    });
     const sources = [...graph.sources].sort((a, b) => b.authority - a.authority);
+
+    if (grouped) {
+      // Kinds of source → kinds of subject: a wire per pair, as thick as its claims. Open a kind of subject for the sources themselves.
+      const kindOf = new Map(graph.sources.map((s) => [s.id, s.kind]));
+      const agg = new Map<string, { source: string; type: string; claims: number; statuses: Record<string, number> }>();
+      for (const l of graph.links) {
+        const key = `${kindOf.get(l.source)}|${typeOf.get(l.entity) ?? ""}`;
+        const a = agg.get(key) ?? { source: `kind:${kindOf.get(l.source)}`, type: typeOf.get(l.entity) ?? "", claims: 0, statuses: {} };
+        a.claims += l.claims;
+        for (const [st, n] of Object.entries(l.statuses)) a.statuses[st] = (a.statuses[st] ?? 0) + n;
+        agg.set(key, a);
+      }
+      const types = [...new Set(graph.subjects.map((s) => s.type ?? ""))].sort((a, b) => typeRank(a) - typeRank(b));
+      const max = Math.max(...[...agg.values()].map((a) => a.claims));
+      const kinds = [...new Set(sources.map((s) => s.kind))];
+      const nodes: BoardNode[] = [
+        ...kinds.map((k): BoardNode => {
+          const members = sources.filter((s) => s.kind === k);
+          const claims = graph.links.filter((l) => kindOf.get(l.source) === k).reduce((n, l) => n + l.claims, 0);
+          return {
+            id: `src:kind:${k}`, type: "source", column: 0, width: 250, label: `${kindLabel(k)}: ${members.length} sources, weight ${members[0].authority}`,
+            title: <><SourceIcon kind={k} size={14} />{kindLabel(k)}</>,
+            rows: [
+              { kind: "out", socket: `src:kind:${k}>`, tone: "said",
+                label: <>{members.length === 1 ? "1 source" : `${members.length} sources`} · weight {members[0].authority} · <b>{num(claims)}</b></> },
+            ],
+          };
+        }),
+        ...types.map((t): BoardNode => {
+          const members = graph.subjects.filter((s) => (s.type ?? "") === t);
+          const facts = members.flatMap((m) => bySubject.get(m.entity)?.facts ?? []).filter((f) => !f.derived);
+          const flagged = members.filter((m) => (bySubject.get(m.entity)?.facts ?? []).some((f) => (f.derived && f.value === true) || f.status === "disputed" || f.pending === "unverified")).length;
+          const claims = [...agg.values()].filter((a) => a.type === t).reduce((n, a) => n + a.claims, 0);
+          const settled = facts.filter((f) => f.status === "accepted").length;
+          return {
+            id: `type:${t}`, type: "subject", column: 1, width: 260, label: `${typeLabel(t)}: ${members.length} subjects, press O to open`,
+            title: <>{typeLabel(t)}{flagged > 0 && <Tip content={`${flagged} need${flagged === 1 ? "s" : ""} attention`}><span className="node-flag"><Flag size={12} /></span></Tip>}</>,
+            aside: (
+              <Tip content={`Open ${typeLabel(t).toLowerCase()}`}>
+                <button className="node-open" onPointerDown={(e) => e.stopPropagation()} onClick={() => openGraph(`type:${t}`)} aria-label={`Open ${typeLabel(t)}`}>
+                  <ArrowUpRight size={14} />
+                </button>
+              </Tip>
+            ),
+            rows: [
+              { kind: "in", socket: `>type:${t}`, tone: "said", label: <span className="kv"><span>{num(claims)} claims</span><b>{num(facts.length)} facts</b></span> },
+              { kind: "value", content: <><span className="node-big">{num(members.length)}</span><span className="node-status">subjects · {num(settled)} facts settled</span></> },
+            ],
+          };
+        }),
+      ];
+      const wires: Wire[] = [...agg.values()].map((a) => ({ from: `src:${a.source}>`, to: `>type:${a.type}`, tone: linkTone(a.statuses), width: wireWidth(a.claims, max) }));
+      return { nodes, wires, hidden: 0 };
+    }
+
+    // Sources → subjects (of one kind, or all when there are few). Subjects that need attention come first.
+    const pool = graph.subjects.filter((s) => kind === null || (s.type ?? "") === kind);
+    const claimsOf = (e: string) => graph.links.filter((l) => l.entity === e).reduce((n, l) => n + l.claims, 0);
+    const needs = (e: string) => (bySubject.get(e)?.facts ?? []).some((f) => (f.derived && f.value === true) || f.status === "disputed" || f.pending === "unverified");
+    const ranked = [...pool].sort((a, b) => Number(needs(b.entity)) - Number(needs(a.entity)) || claimsOf(b.entity) - claimsOf(a.entity) || a.name.localeCompare(b.name));
+    const shown = ranked.slice(0, CAP);
+    const shownIds = new Set(shown.map((s) => s.entity));
+    const links = graph.links.filter((l) => shownIds.has(l.entity));
+    const max = Math.max(1, ...links.map((l) => l.claims));
+    const used = new Set(links.map((l) => l.source));
     const nodes: BoardNode[] = [
-      ...sources.map((s): BoardNode => {
-        const claims = graph.links.filter((l) => l.source === s.id).reduce((n, l) => n + l.claims, 0);
-        return {
-          id: `src:${s.id}`, type: "source", column: 0, width: 232, label: `${s.name}, weight ${s.authority}`,
-          title: <><SourceIcon kind={s.kind} size={14} />{s.name}</>,
-          rows: [
-            { kind: "line", content: <span className="muted">{kindLabel(s.kind)} · weight {s.authority}</span> },
-            { kind: "out", socket: `src:${s.id}>`, tone: "said", label: <>{claims} claim{claims === 1 ? "" : "s"}</> },
-          ],
-        };
-      }),
-      ...graph.subjects.map((s): BoardNode => {
+      ...sources.filter((s) => used.has(s.id)).map((s) => sourceNode(s, links.filter((l) => l.source === s.id).reduce((n, l) => n + l.claims, 0))),
+      ...shown.map((s): BoardNode => {
         const facts = bySubject.get(s.entity)?.facts ?? [];
-        const main = facts.filter((f) => !f.derived && !f.member);
+        const main = facts.filter((f) => !f.derived && !f.member).slice(0, 3);
         const flagged = facts.filter((f) => f.derived && f.value === true);
-        const claims = graph.links.filter((l) => l.entity === s.entity).reduce((n, l) => n + l.claims, 0);
+        const claims = claimsOf(s.entity);
         return {
-          id: `sub:${s.entity}`, type: "subject", column: 1, width: 236, label: `${s.name}: press O to open its lineage`,
+          id: `sub:${s.entity}`, type: "subject", column: 1, width: 300, label: `${s.name}: press O to open its lineage`,
           title: <>{s.name}{flagged.length > 0 && <Tip content={flagged.map((f) => attr(f.attribute)).join(", ")}><span className="node-flag"><Flag size={12} /></span></Tip>}
-                   {main.some((f) => f.status === "disputed") && <span className="node-flag bad"><TriangleAlert size={12} /></span>}</>,
+                   {facts.some((f) => f.status === "disputed") && <span className="node-flag bad"><TriangleAlert size={12} /></span>}</>,
           aside: (
             <Tip content="Open its lineage">
               <button className="node-open" onPointerDown={(e) => e.stopPropagation()} onClick={() => openGraph(s.entity)} aria-label={`Open the lineage of ${s.name}`}>
@@ -396,42 +514,59 @@ function MemoryBoard({ graph, catalog, selected, onSelect, toolbar }: {
           ),
           rows: [
             { kind: "in", socket: `>sub:${s.entity}`, tone: "said",
-              label: <span className="kv"><span>{claims} claim{claims === 1 ? "" : "s"}</span>
-                <b>{main.map((f) => `${f.status === "disputed" ? f.alternatives.map(value).join("/") : value(f.value)}${Object.keys(f.context).length ? ` ${ctx(f.context)}` : ""}`).join(" · ")}</b></span> },
+              label: <span className="kv"><span>{num(claims)} claim{claims === 1 ? "" : "s"}</span>
+                <b>{main.map((f) => `${f.status === "disputed" ? f.alternatives.map(value).join("/") : f.status === "unknown" ? "—" : value(f.value)}${Object.keys(f.context).length ? ` ${ctx(f.context)}` : ""}`).join(" · ")}</b></span> },
           ],
         };
       }),
     ];
-    const wires: Wire[] = graph.links.map((l) => ({
-      from: `src:${l.source}>`, to: `>sub:${l.entity}`, tone: linkTone(l.statuses), width: 1.5 + Math.min(4, l.claims - 1) * 0.9,
-    }));
-    return { nodes, wires };
-  }, [graph, catalog, openGraph]);
+    if (ranked.length > shown.length) {
+      nodes.push({ id: "more", type: "subject", column: 1, width: 300, label: `${ranked.length - shown.length} more subjects`,
+                   title: <span className="faint">{num(ranked.length - shown.length)} more</span>,
+                   rows: [{ kind: "line", content: <span className="muted">Find any of them with the search above</span> }] });
+    }
+    const wires: Wire[] = links.map((l) => ({ from: `src:${l.source}>`, to: `>sub:${l.entity}`, tone: linkTone(l.statuses), width: wireWidth(l.claims, max) }));
+    return { nodes, wires, hidden: ranked.length - shown.length };
+  }, [graph, catalog, kind, grouped, openGraph]);
 
-  const source = selected?.startsWith("src:") ? graph.sources.find((s) => `src:${s.id}` === selected) : null;
+  const typeOf = useMemo(() => new Map(graph.subjects.map((s) => [s.entity, s.type ?? ""])), [graph]);
+  const sourceKind = selected?.startsWith("src:kind:") ? selected.slice(9) : null;
+  const source = selected?.startsWith("src:") && !sourceKind ? graph.sources.find((s) => `src:${s.id}` === selected) : null;
   const subj = selected?.startsWith("sub:") ? graph.subjects.find((s) => `sub:${s.entity}` === selected) : null;
+  const group = selected?.startsWith("type:") ? selected.slice(5) : null;
+  const inScope = (l: MemoryGraph["links"][number]) => kind === null || typeOf.get(l.entity) === kind;
   const statuses = (keep: (l: MemoryGraph["links"][number]) => boolean) => graph.links.filter(keep).reduce<Record<string, number>>((acc, l) => {
     for (const [s, n] of Object.entries(l.statuses)) acc[s] = (acc[s] ?? 0) + n;
     return acc;
   }, {});
+  const kindMembers = sourceKind ? graph.sources.filter((s) => s.kind === sourceKind) : [];
+  const keep = sourceKind ? (l: MemoryGraph["links"][number]) => kindMembers.some((s) => s.id === l.source)
+    : source ? (l: MemoryGraph["links"][number]) => l.source === source.id && inScope(l)
+    : subj ? (l: MemoryGraph["links"][number]) => l.entity === subj.entity
+    : (l: MemoryGraph["links"][number]) => typeOf.get(l.entity) === group;
+  const about = source ? [...new Set(graph.links.filter(keep).map((l) => l.entity))] : [];
 
-  const inspector = (source || subj) && (
-    <Inspector onClose={() => onSelect(null)} title={source ? source.name : subj!.name}
-               sub={source ? `${kindLabel(source.kind)} · weight ${source.authority}` : "Subject"}>
-      {(source || subj) && (
-        <div className="badges">
-          {Object.entries(statuses((l) => (source ? l.source === source.id : l.entity === subj!.entity))).map(([s, n]) => (
-            <Badge key={s} tone={STATUS[s]?.tone ?? "mute"}>{STATUS[s]?.label ?? s} · {n}</Badge>
-          ))}
-        </div>
-      )}
-      {source && <p className="muted small">About {graph.links.filter((l) => l.source === source.id).map((l) => l.entity).join(", ")}.</p>}
+  const inspector = (source || subj || group !== null || sourceKind) && (
+    <Inspector onClose={() => onSelect(null)} title={sourceKind ? kindLabel(sourceKind) : source ? source.name : subj ? subj.name : typeLabel(group)}
+               sub={sourceKind ? `${kindMembers.length} source${kindMembers.length === 1 ? "" : "s"} · weight ${kindMembers[0]?.authority}`
+                    : source ? `${kindLabel(source.kind)} · weight ${source.authority}` : subj ? typeLabel(subj.type, false) : `${num(graph.subjects.filter((s) => (s.type ?? "") === group).length)} subjects`}>
+      <div className="badges">
+        {Object.entries(statuses(keep)).map(([s, n]) => (
+          <Badge key={s} tone={STATUS[s]?.tone ?? "mute"}>{STATUS[s]?.label ?? s} · {num(n)}</Badge>
+        ))}
+      </div>
+      {source && <p className="muted small">About {about.length > 12 ? `${num(about.length)} subjects` : about.map((e) => catalog.subjects.find((s) => s.entity === e)?.name ?? e).join(", ")}.</p>}
+      {sourceKind && <div className="kv-list">{kindMembers.map((m) => <div key={m.id}><span>{m.name}</span><span className="faint num">{num(graph.links.filter((l) => l.source === m.id).reduce((n, l) => n + l.claims, 0))}</span></div>)}</div>}
       {subj && <Button variant="primary" size="sm" onClick={() => openGraph(subj.entity)}>Open lineage <ArrowUpRight size={14} /></Button>}
+      {group !== null && <Button variant="primary" size="sm" onClick={() => openGraph(`type:${group}`)}>Open {typeLabel(group).toLowerCase()} <ArrowUpRight size={14} /></Button>}
     </Inspector>
   );
 
-  return <Board nodes={nodes} wires={wires} sequence={[0, 1]} gapX={280} gapY={12} transitive={false} calm selected={selected} onSelect={onSelect}
-                onOpen={(id) => { if (id.startsWith("sub:")) openGraph(id.slice(4)); }} toolbar={toolbar} inspector={inspector} />;
+  return (
+    <Board nodes={nodes} wires={wires} sequence={[0, 1]} gapX={grouped ? 300 : 280} gapY={12} stack={grouped} transitive={false} calm selected={selected} onSelect={onSelect}
+           onOpen={(id) => { if (id.startsWith("sub:")) openGraph(id.slice(4)); if (id.startsWith("type:")) openGraph(id); }}
+           toolbar={toolbar} inspector={inspector} note={hidden > 0 ? `${num(CAP)} of ${num(CAP + hidden)} shown` : undefined} />
+  );
 }
 
 /* ------------------------------------------------------------ one subject */
@@ -514,7 +649,7 @@ function SubjectBoard({ lineage, catalog, selected, onSelect, toolbar }: {
         title: factLabel(f), aside: Object.keys(f.context).length ? <span className="node-aside">{ctx(f.context)}</span> : undefined,
         rows: [
           { kind: "in", socket: `>${f.id}`, tone: type === "fact" ? "support" : "derive", label: type === "fact" ? "evidence" : `premise · rule ${rule ?? ""}` },
-          { kind: "value", content: <><span className={`node-big${f.status === "disputed" ? " bad" : f.status === "unknown" ? " none" : ""}`}>{factValue(f, many.has(f.attribute))}</span><span className="node-status">{status}</span></> },
+          { kind: "value", content: <><Tip content={factValue(f, many.has(f.attribute))}><span className={`node-big${f.status === "disputed" ? " bad" : f.status === "unknown" ? " none" : ""}${factValue(f, many.has(f.attribute)).length > 14 ? " long" : ""}`}>{factValue(f, many.has(f.attribute))}</span></Tip><span className="node-status">{status}</span></> },
           ...(feeds ? [{ kind: "out", socket: `${f.id}>`, tone: "derive", label: "derives" } as Row] : []),
         ],
       };

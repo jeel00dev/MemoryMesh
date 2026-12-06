@@ -77,10 +77,17 @@ def _late_note(claim: Claim) -> str:
     return ""
 
 
+def _counterpart(claim: Claim, superseded: list[Claim]) -> Claim:
+    """The claim of the amended observation that this one replaces: same key, else same attribute and entity."""
+    return next((o for o in superseded if o.key == claim.key),
+                next((o for o in superseded if (o.key.entity, o.key.attribute) == (claim.key.entity, claim.key.attribute)),
+                     superseded[0]))
+
+
 def _amendment_diff(claim: Claim, superseded: list[Claim], spec: AttributeSpec) -> str:
     if not superseded:
         return "replaces an earlier version from the same source"
-    old = superseded[0]
+    old = _counterpart(claim, superseded)
     parts: list[str] = []
     if old.key != claim.key:
         parts.append(f"context {old.key.label()} → {claim.key.label()}")

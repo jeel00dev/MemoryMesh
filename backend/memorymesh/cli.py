@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -315,13 +316,16 @@ def cmd_mcp(args) -> int:
 
 
 def cmd_demo(args) -> int:
-    from .api import DEMO
+    from .api import DEMOS
     from .service import MeshService
 
+    name = args.scenario or (args.memory if args.memory in DEMOS else "fleet")
     store = Store(connect())
-    result = MeshService(store, _packs()).load_scenario(args.memory, str(DEMO))
+    started = time.monotonic()
+    result = MeshService(store, _packs()).load_scenario(args.memory, str(DEMOS[name]))
     failed = result["checks_failed"]
-    console.print(f"memory {args.memory!r}: {result['observations']} observations from one week of on-call evidence; "
+    console.print(f"memory {args.memory!r}: {result['observations']} observations from the {name} demo "
+                  f"in {time.monotonic() - started:.0f} s; "
                   + ("all checks passed" if not failed else f"{len(failed)} checks failed"))
     for problem in failed:
         console.print(Text(problem, style="red"))
@@ -342,8 +346,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--memory", default="fleet", help="memory (tenant) the tools work on")
     p.set_defaults(func=cmd_mcp)
 
-    p = sub.add_parser("demo", help="load the flagship demo: one week of on-call memory for ten servers")
+    p = sub.add_parser("demo", help="load a demo: fleet (one week of on-call memory) or pytorch (a real bug hunt)")
     p.add_argument("--memory", default="fleet")
+    p.add_argument("--scenario", choices=["fleet", "pytorch"], help="default: the memory's name, else fleet")
     p.set_defaults(func=cmd_demo)
 
     p = sub.add_parser("init", help="create the database schema")

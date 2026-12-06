@@ -28,23 +28,54 @@ export function ago(value: string | null | undefined, now = Date.now()): string 
   return DAY.format(new Date(t));
 }
 
-const NAMES: Record<string, string> = {
-  "runtime.default_python": "Default Python",
-  "runtime.installed_python": "Installed Python",
-  "runtime.python_eol": "End-of-life Python",
-  "build.wheel_tag": "Wheel tag",
-};
+// Attribute labels come from the memory's domain pack (catalog.attributes[].label).
+const LABELS = new Map<string, string>();
+export function setLabels(attributes: { name: string; label: string }[]) {
+  LABELS.clear();
+  for (const a of attributes) if (a.label) LABELS.set(a.name, a.label);
+}
 export function attr(attribute: string): string {
-  if (NAMES[attribute]) return NAMES[attribute];
+  const known = LABELS.get(attribute);
+  if (known) return known;
   const words = (attribute.split(".").pop() ?? attribute).replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+/** A subject type as a group heading: "Operators", "Bugs". */
+const TYPES: Record<string, [string, string]> = {
+  op: ["Operator", "Operators"], bug: ["Bug", "Bugs"], issue: ["Issue", "Issues"], campaign: ["Campaign", "Campaigns"],
+  patch: ["Patch", "Patches"], build: ["Build", "Builds"], environment: ["Environment", "Environments"],
+  repository: ["Repository", "Repositories"], server: ["Server", "Servers"],
+};
+export function typeLabel(type: string | null | undefined, plural = true): string {
+  if (!type) return plural ? "Other" : "Subject";
+  const known = TYPES[type];
+  if (known) return known[plural ? 1 : 0];
+  const word = type.charAt(0).toUpperCase() + type.slice(1).replace(/_/g, " ");
+  return plural ? `${word}s` : word;
+}
+/** The order type groups appear in: the things people act on first, bulk records last. */
+export const TYPE_ORDER = ["server", "bug", "issue", "patch", "build", "environment", "repository", "campaign", "op"];
+export const typeRank = (t: string | null | undefined) => {
+  const i = TYPE_ORDER.indexOf(t ?? "");
+  return i < 0 ? TYPE_ORDER.length : i;
+};
+
+/** 4,696 */
+export const num = (n: number) => n.toLocaleString("en-US");
+/** 4.7k above ten thousand, else the full number. */
+export const compact = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k` : num(n));
 export const ctx = (c: Context) => Object.values(c).join(" · ");
 export function value(v: unknown): string {
   if (v === true) return "Yes";
   if (v === false) return "No";
   if (v === null || v === undefined) return "—";
   return String(v);
+}
+/** What a claim stated, as people read it: "3.12", or for a member of a many-valued fact "3.10 removed". */
+export function stated(v: unknown, member?: string): string {
+  if (member) return v === false ? `${member} removed` : member;
+  return value(v);
 }
 export const factId = (f: FactRef) => `${f.entity}|${f.attribute}|${JSON.stringify(f.context)}|${f.member ?? ""}`;
 export const sameFact = (a: FactRef | null, b: FactRef | null) => !!a && !!b && factId(a) === factId(b);
@@ -96,13 +127,18 @@ export const dayStart = (t: number) => Math.floor(t / 86400000) * 86400000;
 const KIND_WORDS: Record<string, string> = { deploy_receipt: "deploy receipt", runtime_probe: "runtime probe", inventory_scan: "inventory scan" };
 /** A decision reason cut to its gist: first sentence, no asides, no years, no internal ids. "3.9 → 3.12". */
 export function summary(reason: string): string {
+  // the engine's stock phrasings, said shortly (the value itself is shown next to them)
+  if (/^First evidence for this key\b/.test(reason)) return "First value for this fact";
+  const added = reason.match(/^Records (.+) as (present|absent) from /);
+  if (added) return added[2] === "present" ? `Added ${added[1]}` : `Recorded ${added[1]} as absent`;
+  if (/^Fills in .+ for a period that had no accepted value/.test(reason)) return "Filled in a period with no value";
   return firstSentence(reason)
     .replace(/\s*\([^)]*\)/g, "")
     .replace(/,? from (deploy_receipt|runtime_probe|inventory_scan|ticket|chat|wiki)\b.*$/, "")
     .replace(/;.*$/, "")
     .replace(/(\d{1,2} [A-Z][a-z]{2}) \d{4}/g, "$1")
     .replace(/\b(deploy_receipt|runtime_probe|inventory_scan)\b/g, (k) => KIND_WORDS[k] ?? k)
-    .replace(/\b[a-z]+\.[a-z_]+\b/g, (name) => attr(name))
+    .replace(/\b[a-z]+\.[a-z_]+\b/g, (name) => (LABELS.has(name) ? attr(name) : name))
     .trim();
 }
 

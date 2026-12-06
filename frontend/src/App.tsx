@@ -1,6 +1,6 @@
 import { Activity, BookText, Check, ChevronsUpDown, Cpu, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, RotateCcw, Search, Sun, Unplug } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { api } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
 import { RememberDialog } from "./components/RememberDialog";
@@ -73,14 +73,21 @@ export function App() {
 /* ------------------------------------------------------------------ rail */
 // Icons only; the rail widens over the page on hover or keyboard focus to show labels.
 // It stays open while one of its menus is open, so the pointer can travel into the menu.
+// Picking a page closes it at once ("resting") until the pointer leaves; hovering again opens it.
 function Rail() {
   const { route, go, catalog } = useMesh();
   const [menus, setMenus] = useState(0);
+  const [resting, setResting] = useState(false);
   const hold = (open: boolean) => setMenus((n) => Math.max(0, n + (open ? 1 : -1)));
   const facts = catalog?.subjects.reduce((n, s) => n + s.facts.length, 0);
   const counts: Partial<Record<Page, number | undefined>> = { facts, activity: catalog?.counts.decisions };
+  const pick = (page: Page, e: MouseEvent<HTMLButtonElement>) => {
+    go(page);
+    // A pointer click lets the rail fold away; keyboard activation (detail 0) keeps focus for the next key.
+    if (e.detail > 0) { e.currentTarget.blur(); setResting(true); }
+  };
   return (
-    <nav className={`rail${menus ? " held" : ""}`} aria-label="Main">
+    <nav className={`rail${menus ? " held" : ""}${resting ? " resting" : ""}`} aria-label="Main" onPointerLeave={() => setResting(false)}>
       <div className="rail-inner">
         <div className="rail-brand">
           <Mark size={30} />
@@ -89,10 +96,10 @@ function Rail() {
         <MemorySwitcher onOpenChange={hold} />
         <div className="rail-sep" />
         {NAV.map(({ page, label, icon: Icon }) => (
-          <button key={page} className="rail-item" aria-current={route.page === page ? "page" : undefined} onClick={() => go(page)} aria-label={label}>
+          <button key={page} className="rail-item" aria-current={route.page === page ? "page" : undefined} onClick={(e) => pick(page, e)} aria-label={label}>
             <Icon size={19} strokeWidth={1.6} />
             <span className="rail-label">{label}</span>
-            {counts[page] !== undefined && <span className="rail-count">{counts[page]}</span>}
+            {counts[page] !== undefined && <span className="rail-count">{counts[page]?.toLocaleString("en-US")}</span>}
           </button>
         ))}
         <div className="grow" />
@@ -186,17 +193,17 @@ function ModelStatus() {
 function FirstRun() {
   const { reload } = useMesh();
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [connect, setConnect] = useState(false);
-  const load = async () => {
-    setBusy(true);
+  const load = async (name: "fleet" | "pytorch") => {
+    setBusy(name);
     try {
-      await api.loadDemo("fleet");
-      window.history.replaceState(null, "", "#/fleet/overview");
+      await api.loadDemo(name);
+      window.history.replaceState(null, "", `#/${name}/overview`);
       reload();
     } catch (e) {
       toast({ tone: "bad", title: "Could not load the demo", text: (e as Error).message });
-      setBusy(false);
+      setBusy(null);
     }
   };
   return (
@@ -204,10 +211,11 @@ function FirstRun() {
       <div className={`first-run${connect ? " wide" : ""}`}>
         <Mark size={48} />
         <h1>Memory that knows what changed, and when</h1>
-        <p>Load a week of fleet operations to explore, or connect an agent and start remembering.</p>
-        <div className="row" style={{ justifyContent: "center" }}>
-          <Button variant="primary" onClick={load} disabled={busy}>{busy ? "Loading…" : "Load the fleet demo"}</Button>
-          {!connect && <Button variant="secondary" onClick={() => setConnect(true)}>Connect an agent</Button>}
+        <p>Explore a week of fleet operations or eight days of a real bug hunt in PyTorch, or connect an agent and start remembering.</p>
+        <div className="row" style={{ justifyContent: "center", flexWrap: "wrap" }}>
+          <Button variant="primary" onClick={() => load("fleet")} disabled={!!busy}>{busy === "fleet" ? "Loading…" : "Load the fleet demo"}</Button>
+          <Button variant="secondary" onClick={() => load("pytorch")} disabled={!!busy}>{busy === "pytorch" ? "Loading 4,696 claims…" : "Load the PyTorch bug hunt"}</Button>
+          {!connect && <Button variant="ghost" onClick={() => setConnect(true)}>Connect an agent</Button>}
         </div>
         {connect && <div style={{ marginTop: 32, textAlign: "left" }}><ConnectPage /></div>}
       </div>

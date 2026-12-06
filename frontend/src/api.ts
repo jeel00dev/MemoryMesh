@@ -21,6 +21,8 @@ export type Answer = {
 export type Decision = {
   seq: number; at: string; observation: string; source: string | null; source_kind: string | null;
   text: string | null; action: string; rule: string; reason: string; claim: string | null;
+  /** The value the claim stated, and how (observed, reported, planned, hypothetical). */
+  value?: unknown; kind?: string;
   fact: FactRef | null; effects: string[]; policy: string;
 };
 
@@ -46,6 +48,8 @@ export type History = {
 
 export type CatalogFact = {
   attribute: string; context: Context; member?: string; derived: boolean; status: string;
+  /** Why there is no answer although there is evidence. */
+  pending?: "unverified" | "disputed" | "plan" | "hypothetical";
   value: unknown; shown: string | null; alternatives: unknown[]; since: string | null;
   evidence: number; last_recorded: string | null;
 };
@@ -55,10 +59,10 @@ export type Catalog = {
   counts: { observations: number; claims: number; decisions: number; subjects: number };
   domain: { pack: string; version: string; description: string };
   sources: { id: string; name: string; kind: string; authority: number }[];
-  attributes: { name: string; description: string; cardinality: string; context: string[];
+  attributes: { name: string; label: string; entity_type: string | null; description: string; cardinality: string; context: string[];
                 required_context: string[]; derived: boolean; derived_from: string[];
                 thresholds: { counts: number; first_value: number; change: number } }[];
-  subjects: { entity: string; name: string; facts: CatalogFact[] }[];
+  subjects: { entity: string; name: string; type: string | null; facts: CatalogFact[] }[];
   questions: { claim: string; observation: string; entity: string; attribute: string; value: unknown;
                source: string; text: string | null; question: string; recorded_at: string }[];
 };
@@ -84,9 +88,11 @@ export type Lineage = {
 
 export type ActivityDay = { day: string; evidence: number; decisions: Record<string, number> };
 
+export type LedgerPage = { decisions: Decision[]; counts: Record<string, number>; inbox: Message[] };
+
 export type MemoryGraph = {
   sources: { id: string; name: string; kind: string; authority: number }[];
-  subjects: { entity: string; name: string }[];
+  subjects: { entity: string; name: string; type: string | null }[];
   links: { source: string; entity: string; claims: number; statuses: Record<string, number>; last_recorded: string }[];
 };
 
@@ -128,7 +134,8 @@ const factParams = (f: FactRef) => ({
 export const api = {
   health: () => call<{ ok: boolean; version: string; local_model: string }>("/v1/health"),
   memories: () => call<{ memories: { tenant: string; domain: string; observations: number }[]; domains: string[] }>("/v1/memories"),
-  loadDemo: (m: string) => call<{ observations: number; checks_failed: string[] }>(`/v1/memories/${m}/demo`, { method: "POST" }),
+  loadDemo: (m: string, scenario?: string) =>
+    call<{ observations: number; checks_failed: string[] }>(`/v1/memories/${m}/demo${scenario ? `?scenario=${scenario}` : ""}`, { method: "POST" }),
   catalog: (m: string) => call<Catalog>(`/v1/${m}/catalog`),
   history: (m: string, f: FactRef) => call<History>(`/v1/${m}/history?${query(factParams(f))}`),
   // knownAt undefined means the latest knowledge (the database keeps microseconds; browsers keep milliseconds).
@@ -139,7 +146,10 @@ export const api = {
   lineage: (m: string, entity: string) => call<Lineage>(`/v1/${m}/lineage?${query({ entity })}`),
   graph: (m: string) => call<MemoryGraph>(`/v1/${m}/graph`),
   activity: (m: string, days = 30) => call<{ days: ActivityDay[] }>(`/v1/${m}/activity?days=${days}`),
-  ledger: (m: string, limit = 60) => call<{ decisions: Decision[]; inbox: Message[] }>(`/v1/${m}/ledger?limit=${limit}`),
+  /** Decisions newest first: page back with `before`, filter by actions, subject or words. */
+  ledger: (m: string, o: { limit?: number; before?: number; actions?: string[]; entity?: string; q?: string } = {}) =>
+    call<LedgerPage>(`/v1/${m}/ledger?${query({ limit: String(o.limit ?? 60), before: o.before !== undefined ? String(o.before) : undefined,
+                                               action: o.actions?.join(","), entity: o.entity, q: o.q })}`),
   remember: (m: string, body: unknown) =>
     call<{ queued: boolean; inbox?: string; decisions?: Decision[]; observation?: string; status?: string; note?: string }>(
       `/v1/${m}/remember`, { method: "POST", body: JSON.stringify(body) }),

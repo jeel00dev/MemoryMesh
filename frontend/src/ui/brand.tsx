@@ -1,4 +1,7 @@
-import { BookOpen, Boxes, MessageSquare, Radar, Rocket, Ticket, User } from "lucide-react";
+import {
+  BookOpen, Bot, Boxes, CircleDot, FileCode2, FlaskConical, GitCommitHorizontal, Hammer, MessageSquare, Microscope, NotebookPen,
+  Package, Radar, Rocket, Shuffle, Ticket, User, UserCheck,
+} from "lucide-react";
 import { Tip } from "./kit";
 
 /** The mark: an M whose legs are cut away from the V by thin diagonal gaps, light on a dark tile in both themes. */
@@ -22,6 +25,18 @@ const KINDS: Record<string, { icon: typeof Rocket; label: string }> = {
   ticket: { icon: Ticket, label: "Ticket" },
   chat: { icon: MessageSquare, label: "Chat" },
   wiki: { icon: BookOpen, label: "Wiki" },
+  // codebase pack
+  test_run: { icon: FlaskConical, label: "Test run" },
+  git_history: { icon: GitCommitHorizontal, label: "Git history" },
+  package_index: { icon: Package, label: "Package index" },
+  issue_tracker: { icon: CircleDot, label: "Issue tracker" },
+  build_log: { icon: Hammer, label: "Build log" },
+  analysis: { icon: Microscope, label: "Analysis" },
+  reviewer: { icon: UserCheck, label: "Reviewer" },
+  fuzzer: { icon: Shuffle, label: "Fuzzer" },
+  code_reading: { icon: FileCode2, label: "Code reading" },
+  agent_notes: { icon: NotebookPen, label: "Agent notes" },
+  triage_bot: { icon: Bot, label: "Triage bot" },
 };
 
 export const kindLabel = (kind: string | null | undefined) =>

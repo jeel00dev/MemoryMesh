@@ -33,7 +33,11 @@ from .service import EvidenceIn, InboxReader, MeshError, MeshService, context_of
 from .store import DEFAULT_DSN, SchemaError, Store
 
 ROOT = Path(__file__).resolve().parents[2]
-DEMO = ROOT / "scenarios" / "fleet-week.yaml"
+DEMOS = {
+    "fleet": ROOT / "scenarios" / "fleet-week.yaml",  # one week of on-call memory for ten servers
+    "pytorch": ROOT / "scenarios" / "pytorch-bughunt.yaml",  # eight days of a real bug hunt in PyTorch
+}
+DEMO = DEMOS["fleet"]
 
 DESCRIPTION = """
 MemoryMesh keeps what agents learn as evidence, decides what each new piece does to what it
@@ -132,9 +136,13 @@ def create_app(dsn: str | None = None, packs_dir: Path | None = None, ui_dir: Pa
         return m.create(tenant, domain, sources, replace)
 
     @app.post("/v1/memories/{tenant}/demo", tags=["admin"], dependencies=guard)
-    def load_demo(m: Mesh, tenant: str) -> dict[str, Any]:
-        """Replace `tenant` with the flagship demo: one week of on-call memory for ten servers."""
-        return m.load_scenario(tenant, str(DEMO))
+    def load_demo(m: Mesh, tenant: str, scenario: str | None = None) -> dict[str, Any]:
+        """Replace `tenant` with a demo: `fleet` (one week of on-call memory for ten servers, the default) or
+        `pytorch` (eight days of a real bug hunt in PyTorch). By default the memory's name picks the demo."""
+        name = scenario or (tenant if tenant in DEMOS else "fleet")
+        if name not in DEMOS:
+            raise MeshError("unknown_demo", f"no demo named {name!r}", f"Demos: {', '.join(DEMOS)}.", 404)
+        return m.load_scenario(tenant, str(DEMOS[name]))
 
     # ------------------------------------------------------------------ verbs
     @app.post("/v1/{tenant}/remember", tags=["verbs"], dependencies=guard)
@@ -189,9 +197,15 @@ def create_app(dsn: str | None = None, packs_dir: Path | None = None, ui_dir: Pa
         return m.lineage(tenant, entity)
 
     @app.get("/v1/{tenant}/ledger", tags=["memory"], dependencies=guard)
-    def ledger(m: Mesh, tenant: str, after: int | None = None, limit: Annotated[int, Query(le=500)] = 50) -> dict:
-        """Latest decisions, newest first, and recent messages for the local model."""
-        return m.ledger(tenant, after, limit)
+    def ledger(m: Mesh, tenant: str, after: int | None = None, before: int | None = None,
+               limit: Annotated[int, Query(ge=1, le=500)] = 50, action: str | None = None, entity: str | None = None,
+               q: str | None = None) -> dict:
+        """Decisions newest first, and recent messages for the local model. Page back with `before` (a seq);
+        filter with `action` (comma-separated: record, corroborate, replace, modify, coexist, reject, defer),
+        `entity`, or `q` (words matched against subject, attribute, source and reason). `counts` gives the
+        number of decisions per action in the whole memory."""
+        actions = [a.strip() for a in action.split(",") if a.strip()] if action else None
+        return m.ledger(tenant, after, limit, before=before, actions=actions, entity=entity, text=q)
 
     @app.get("/v1/{tenant}/inbox/{item}", tags=["memory"], dependencies=guard)
     def inbox(m: Mesh, tenant: str, item: str) -> dict:

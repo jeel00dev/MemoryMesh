@@ -9,6 +9,7 @@ source_kinds:
 
 attributes:
   runtime.python:
+    label: Python
     description: Python version a server uses
     entity_type: server
     change_min: 50

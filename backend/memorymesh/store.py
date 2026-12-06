@@ -598,7 +598,9 @@ class Store:
     def fact_stats(self, tenant: str) -> list[dict[str, Any]]:
         """Every asserted key with its amount of evidence and latest arrival."""
         return self.conn.execute(
-            """SELECT entity_id, attribute, scope_key, member, count(*) AS evidence, max(recorded_at) AS last_recorded
+            """SELECT entity_id, attribute, scope_key, member, count(*) AS evidence, max(recorded_at) AS last_recorded,
+                      count(*) FILTER (WHERE superseded_by IS NULL AND retracted_by IS NULL) AS live,
+                      array_agg(DISTINCT status) AS statuses
                FROM claim WHERE tenant = %s AND status <> 'needs_scope'
                GROUP BY entity_id, attribute, scope_key, member""",
             (tenant,),
@@ -642,7 +644,8 @@ class Store:
                       o.content, s.name AS source_name
                FROM claim c JOIN observation o ON o.tenant = c.tenant AND o.id = c.observation_id
                JOIN source s ON s.tenant = c.tenant AND s.id = c.source_id
-               WHERE c.tenant = %s AND c.status = 'needs_scope' ORDER BY c.recorded_at DESC""",
+               WHERE c.tenant = %s AND c.status = 'needs_scope' AND c.superseded_by IS NULL AND c.retracted_by IS NULL
+               ORDER BY c.recorded_at DESC""",
             (tenant,),
         ).fetchall()
 
@@ -676,23 +679,43 @@ class Store:
     def decisions_of_key(self, tenant: str, key: Key, known_by: datetime | None = None) -> list[dict[str, Any]]:
         """Decisions about `key`, oldest first; with `known_by`, only those taken by then."""
         return self.conn.execute(
-            """SELECT d.*, o.content AS observation_text, s.name AS source_name
+            """SELECT d.*, o.content AS observation_text, s.name AS source_name, s.kind AS source_kind,
+                      c.value AS claim_value, c.modality AS claim_kind
                FROM decision d JOIN observation o ON o.tenant = d.tenant AND o.id = d.observation_id
                JOIN source s ON s.tenant = o.tenant AND s.id = o.source_id
+               LEFT JOIN claim c ON c.tenant = d.tenant AND c.id = d.claim_id
                WHERE d.tenant = %s AND d.entity_id = %s AND d.attribute = %s AND d.scope = %s
                AND coalesce(d.member, '') = %s AND (%s::timestamptz IS NULL OR d.decided_at <= %s) ORDER BY d.seq""",
             (tenant, key.entity, key.attribute, Jsonb(key.scope), key.member, known_by, known_by),
         ).fetchall()
 
-    def ledger(self, tenant: str, after: int | None = None, limit: int = 50) -> list[dict[str, Any]]:
-        """Latest decisions with their evidence text, newest first."""
+    def ledger(self, tenant: str, after: int | None = None, limit: int = 50, *, before: int | None = None,
+               actions: list[str] | None = None, entity: str | None = None, text: str | None = None) -> list[dict[str, Any]]:
+        """Decisions with their evidence text, newest first. `before` pages back; `actions`, `entity` and `text`
+        (words matched against subject, attribute, source and reason) filter."""
+        words = [f"%{w}%" for w in (text or "").split()]
         return self.conn.execute(
-            """SELECT d.*, o.content AS observation_text, o.source_id, s.name AS source_name, s.kind AS source_kind
+            """SELECT d.*, o.content AS observation_text, o.source_id, s.name AS source_name, s.kind AS source_kind,
+                      c.value AS claim_value, c.modality AS claim_kind
                FROM decision d JOIN observation o ON o.tenant = d.tenant AND o.id = d.observation_id
                JOIN source s ON s.tenant = o.tenant AND s.id = o.source_id
-               WHERE d.tenant = %s AND (%s::bigint IS NULL OR d.seq > %s) ORDER BY d.seq DESC LIMIT %s""",
-            (tenant, after, after, limit),
+               LEFT JOIN claim c ON c.tenant = d.tenant AND c.id = d.claim_id
+               WHERE d.tenant = %(t)s AND (%(after)s::bigint IS NULL OR d.seq > %(after)s)
+                 AND (%(before)s::bigint IS NULL OR d.seq < %(before)s)
+                 AND (%(actions)s::text[] IS NULL OR d.action = ANY(%(actions)s::text[]))
+                 AND (%(entity)s::text IS NULL OR d.entity_id = %(entity)s)
+                 AND (SELECT bool_and(concat_ws(' ', d.entity_id, d.attribute, s.name, d.reason) ILIKE w)
+                      FROM unnest(%(words)s::text[]) AS w) IS NOT FALSE
+               ORDER BY d.seq DESC LIMIT %(limit)s""",
+            {"t": tenant, "after": after, "before": before, "actions": actions, "entity": entity,
+             "words": words, "limit": limit},
         ).fetchall()
+
+    def decision_counts(self, tenant: str) -> dict[str, int]:
+        """Decisions per action, over the whole memory."""
+        rows = self.conn.execute("SELECT action, count(*) AS n FROM decision WHERE tenant = %s GROUP BY action",
+                                 (tenant,)).fetchall()
+        return {r["action"]: r["n"] for r in rows}
 
     def entity_lineage(self, tenant: str, entity: str) -> dict[str, list[dict[str, Any]]]:
         """Claims about an entity, the observations behind them (and those amending or withdrawing

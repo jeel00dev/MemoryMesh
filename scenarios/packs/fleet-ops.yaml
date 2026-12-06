@@ -16,6 +16,7 @@ source_kinds:
 
 attributes:
   runtime.default_python:
+    label: Default Python
     description: Default Python interpreter of a server environment
     entity_type: server
     scope_dims: [env]
@@ -26,6 +27,7 @@ attributes:
     conflict_window_seconds: 300
 
   runtime.installed_python:
+    label: Installed Python
     description: Python versions installed on a server (several can coexist)
     entity_type: server
     cardinality: many
@@ -34,12 +36,14 @@ attributes:
     change_min: 70
 
   build.wheel_tag:
+    label: Wheel tag
     description: Wheel tag the build pipeline selects for a server environment
     entity_type: server
     scope_dims: [env]
     derived: true
 
   runtime.python_eol:
+    label: End-of-life Python
     description: Whether the default interpreter is past CPython's end of life
     entity_type: server
     scope_dims: [env]
