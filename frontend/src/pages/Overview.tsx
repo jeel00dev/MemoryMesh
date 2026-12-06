@@ -11,7 +11,7 @@ import { api, type ActivityDay, type Catalog, type Decision, type FactRef, type 
 import { ACTION, attr, compact, ctx, ms, num, short, stated, typeLabel, typeRank, value, when, type Tone } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { kindLabel, SourceIcon } from "../ui/brand";
-import { Empty, pressable, Tip } from "../ui/kit";
+import { Empty, pressable, Segmented, Tip, useCountUp } from "../ui/kit";
 
 /* ---------------------------------------------------------------- series */
 // Every decision falls in one of three groups: green for what changed, purple for what was confirmed, orange for what
@@ -90,6 +90,8 @@ export function OverviewPage() {
 
   return (
     <div className="overview">
+      {/* a green-yellow light standing behind the cards, as in a lit scene: it shows between them and lights their edges */}
+      <div className="ov-light" aria-hidden="true" />
       <Tiles catalog={catalog} series={series} attention={items} graph={graph} />
       <MonthCard days={days} sources={graph?.sources ?? catalog.sources} month={shown} first={first} last={last} onMonth={setMonth} />
       <YearCard days={days} graph={graph} month={shown} onMonth={setMonth} />
@@ -145,11 +147,12 @@ function Tiles({ catalog, series, attention, graph }: { catalog: Catalog; series
 
 /** One of the five colours per tile: its sparkline, a soft light in its corner and the glow it casts below. */
 function Tile({ label, value: v, note, points, tone, hue }: { label: string; value: number; note: string; points: number[]; tone?: Tone; hue: string }) {
+  const shown = useCountUp(v);
   return (
     <div className="card tile" style={{ "--hue": `var(${hue})` } as CSSProperties}>
       <div className="tile-label">{tone && <span className={`dot ${tone}`} />}{label}</div>
       <div className="tile-row">
-        <div className="tile-value num">{num(v)}</div>
+        <div className="tile-value num">{num(shown)}</div>
         <Spark points={points} color={`var(${hue})`} />
       </div>
       <div className="tile-note truncate">{note}</div>
@@ -278,25 +281,32 @@ function MonthCard({ days, sources, month, first, last, onMonth }: {
   const monthTotal = totals.reduce((a, b) => a + b, 0);
   const unit = DIMS.find((x) => x.id === dim)!.unit;
 
-  const H = 264, top = 16, bottom = 28, left = 40, right = 4;
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const [focus, setFocus] = useState<string | null>(null);   // a series pointed at in the legend
+  const [pinned, setPinned] = useState<string | null>(null); // or clicked
+  const lit = pinned ?? focus;
+
+  const H = 276, top = 20, bottom = 30, left = 40, right = 6;
   const plotH = H - top - bottom, plotW = Math.max(200, width - left - right);
+  const base = top + plotH;
   // One day far above the rest (an import) would flatten every other: it is drawn broken, with its true total.
   const ranked = [...totals].sort((a, b) => b - a);
   const ceiling = ranked[1] > 0 && ranked[0] > 3 * ranked[1] ? ranked[1] * 1.3 : Infinity;
   const peak = Math.min(Math.max(...totals, 1), ceiling);
   const step = niceStep(peak);
   const max = Math.ceil(peak / step) * step;
-  const y = (v: number) => top + plotH - (v / max) * plotH;
+  const y = (v: number) => base - (v / max) * plotH;
   const ticks: number[] = [];
   for (let v = 0; v <= max; v += step) ticks.push(v);
   const slot = plotW / keys.length;
-  const gap = 2;
+  const gap = Math.max(3, Math.min(8, Math.round(slot * 0.16)));
   const barW = Math.max(2, slot - gap);
   const x0 = (i: number) => left + i * slot + gap / 2;
+  const radius = Math.max(2, Math.min(7, barW / 2.6));
 
   // stacked bottom-up in series order; a segment keeps 3px so one claim stays visible and hoverable
   const bars = rows.map((_, i) => {
-    let acc = top + plotH;
+    let acc = base;
     const squeeze = totals[i] > max ? (plotH - 6) / ((totals[i] / max) * plotH) : 1;
     const segs: { s: Series; n: number; y0: number; y1: number }[] = [];
     series.forEach((x, j) => {
@@ -313,12 +323,14 @@ function MonthCard({ days, sources, month, first, last, onMonth }: {
   const busiest = totals.indexOf(Math.max(...totals));
   const labelEvery = slot >= 22 ? 1 : slot >= 12 ? 2 : 5;
   const today = keyOf(Date.now());
+  // the average per day, over the days of the month that have passed
+  const avg = monthTotal / Math.max(1, keys.filter((k) => k <= today).length || keys.length);
 
   const tip = hover ? (() => {
     const i = hover.i;
     const stack = [...bars[i]].reverse();
-    const right = x0(i) + barW + 12;
-    const side = right + 280 > width ? x0(i) - 12 - 272 : right;
+    const right = x0(i) + barW + 14;
+    const side = right + 280 > width ? x0(i) - 14 - 272 : right;
     const seg = bars[i].find((g) => g.s.id === hover.id);
     const mid = seg ? (seg.y0 + seg.y1) / 2 : top + plotH / 2;
     return { i, stack, left: Math.max(4, side), top: Math.max(4, Math.min(mid - 60, H - 40 - stack.length * 20)) };
@@ -331,53 +343,92 @@ function MonthCard({ days, sources, month, first, last, onMonth }: {
         <span className="sub"><b className="num">{num(monthTotal)}</b> {unit} in {monthName(month)}
           {totals[busiest] > 0 && <> · busiest {DAY_MON.format(tOf(keys[busiest]))} with {num(totals[busiest])}</>}</span>
         <div className="grow" />
-        <div className="segmented" role="tablist" aria-label="Stack the bars by">
+        <Segmented label="Stack the bars by">
           {DIMS.map((d) => (
-            <button key={d.id} role="tab" aria-selected={dim === d.id} onClick={() => { setDim(d.id); setHover(null); }}>{d.label}</button>
+            <button key={d.id} role="tab" aria-selected={dim === d.id} onClick={() => { setDim(d.id); setHover(null); setPinned(null); }}>{d.label}</button>
           ))}
-        </div>
+        </Segmented>
         <div className="month-step" aria-label="Month">
           <button className="icon-btn" disabled={month <= first} onClick={() => onMonth(shiftMonth(month, -1))} aria-label="Previous month"><ChevronLeft size={16} /></button>
           <span className="month-name num">{monthName(month)}</span>
           <button className="icon-btn" disabled={month >= last} onClick={() => onMonth(shiftMonth(month, 1))} aria-label="Next month"><ChevronRight size={16} /></button>
         </div>
       </div>
-      <div ref={wrap} className="activity-chart" onMouseLeave={() => setHover(null)}>
-        <svg width={width} height={H} role="group" aria-label={`${num(monthTotal)} ${unit} over the ${keys.length} days of ${monthName(month)}, by ${DIMS.find((d) => d.id === dim)!.label.toLowerCase()}`}>
+      <div ref={wrap} className={`activity-chart${hover ? " hovering" : ""}${lit ? " focusing" : ""}`} onMouseLeave={() => setHover(null)}>
+        {/* keyed by month and stacking, so the bars grow again when either changes */}
+        <svg key={`${month}-${dim}`} width={width} height={H} role="group"
+             aria-label={`${num(monthTotal)} ${unit} over the ${keys.length} days of ${monthName(month)}, by ${DIMS.find((d) => d.id === dim)!.label.toLowerCase()}`}>
+          <defs>
+            {series.map((x) => (
+              <linearGradient key={x.id} id={`${uid}g${x.id}`} x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0" style={{ stopColor: `color-mix(in oklab, ${x.color}, white 24%)` }} />
+                <stop offset="0.55" style={{ stopColor: x.color }} />
+                <stop offset="1" style={{ stopColor: `color-mix(in oklab, ${x.color}, black 16%)` }} />
+              </linearGradient>
+            ))}
+            <linearGradient id={`${uid}gloss`} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0" style={{ stopColor: "#fff", stopOpacity: 0.3 }} />
+              <stop offset="0.07" style={{ stopColor: "#fff", stopOpacity: 0.1 }} />
+              <stop offset="0.4" style={{ stopColor: "#fff", stopOpacity: 0 }} />
+            </linearGradient>
+            {bars.map((segs, i) => {
+              if (!segs.length) return null;
+              const t = segs[segs.length - 1].y1;
+              return <clipPath key={i} id={`${uid}c${i}`}><path d={roundTop(x0(i), t, barW, base - t, Math.min(radius, (base - t) / 2))} /></clipPath>;
+            })}
+          </defs>
           {ticks.map((v) => (
             <g key={v}>
-              <line x1={left} x2={left + plotW} y1={y(v)} y2={y(v)} className="grid" />
+              <line x1={left} x2={left + plotW} y1={y(v)} y2={y(v)} className={`grid${v === 0 ? " base" : ""}`} />
               <text x={left - 10} y={y(v) + 4} textAnchor="end" className="axis">{compact(v)}</text>
             </g>
           ))}
+          {/* every day stands on a faint track; the hovered one lights up */}
           {rows.map((d, i) => (
-            <g key={d.day}>
-              {totals[i] === 0 && keys[i] <= today && <rect x={x0(i)} y={top + plotH - 2} width={barW} height={2} rx={1} className="bar-empty" />}
+            <rect key={`t${d.day}`} className={`track${hover?.i === i ? " on" : ""}`} x={x0(i)} y={top} width={barW} height={plotH} rx={radius} />
+          ))}
+          {avg > 0 && (
+            <g className="avg" aria-hidden="true">
+              <line x1={left} x2={left + plotW} y1={y(avg)} y2={y(avg)} />
+              <text x={left + plotW - 2} y={y(avg) - 6} textAnchor="end">avg {avg < 10 ? avg.toFixed(1) : num(Math.round(avg))} a day</text>
+            </g>
+          )}
+          {rows.map((d, i) => bars[i].length > 0 && (
+            <g key={`b${d.day}`} className={`bar${hover && hover.i !== i ? " dim" : ""}`} style={{ "--i": i } as CSSProperties}
+               clipPath={`url(#${uid}c${i})`}>
               {bars[i].map((g, j) => {
                 const topmost = j === bars[i].length - 1;
-                const on = hover?.i === i && hover.id === g.s.id;
                 const h = g.y0 - g.y1;
                 return (
-                  <g key={g.s.id} className={`seg${hover && !on ? " dim" : ""}`} fill={g.s.color} tabIndex={0} role="img"
-                     aria-label={`${g.s.label}, ${LONG_DAY.format(tOf(d.day))}: ${num(g.n)} of ${num(totals[i])}`}
-                     onPointerEnter={() => setHover({ i, id: g.s.id })} onFocus={() => setHover({ i, id: g.s.id })} onBlur={() => setHover(null)}>
-                    <rect x={x0(i) - gap / 2} y={Math.min(g.y1, g.y0 - 8)} width={slot} height={Math.max(8, h)} fill="transparent" />
-                    {topmost
-                      ? <path d={roundTop(x0(i), g.y1, barW, h, Math.min(4, h / 2, barW / 2))} />
-                      : <rect x={x0(i)} y={g.y1 + 2} width={barW} height={Math.max(1, h - 2)} />}
-                  </g>
+                  <rect key={g.s.id} className={`seg${g.s.id === "other" ? " other" : ""}${lit && lit !== g.s.id ? " fade" : ""}${hover?.i === i && hover.id === g.s.id ? " on" : ""}`}
+                        x={x0(i)} y={topmost ? g.y1 : g.y1 + 2} width={barW} height={Math.max(1, topmost ? h : h - 2)} fill={`url(#${uid}g${g.s.id})`} />
                 );
               })}
+              <rect className="gloss" x={x0(i)} y={bars[i][bars[i].length - 1].y1} width={barW} height={base - bars[i][bars[i].length - 1].y1} fill={`url(#${uid}gloss)`} />
+            </g>
+          ))}
+          {rows.map((d, i) => (
+            <g key={`l${d.day}`}>
+              {totals[i] === 0 && keys[i] <= today && <rect x={x0(i)} y={base - 2} width={barW} height={2} rx={1} className="bar-empty" />}
               {totals[i] > max && (
                 <path className="bar-break" aria-hidden="true" d={`M${x0(i) - 2},${top + 22} l${barW + 4},-6 M${x0(i) - 2},${top + 28} l${barW + 4},-6`} />
               )}
               {(i % labelEvery === 0) && (
-                <text x={x0(i) + barW / 2} y={H - 9} textAnchor="middle" className={`axis${keys[i] === today ? " today" : ""}`}>
+                <text x={x0(i) + barW / 2} y={H - 9} textAnchor="middle" className={`axis${keys[i] === today ? " today" : ""}${hover?.i === i ? " on" : ""}`}>
                   {i === 0 ? `${MON.format(tOf(d.day))} 1` : Number(d.day.slice(8))}
                 </text>
               )}
             </g>
           ))}
+          {/* hit targets a little larger than the marks, above everything */}
+          {rows.map((d, i) => bars[i].map((g) => {
+            const h = g.y0 - g.y1;
+            return (
+              <rect key={`h${d.day}${g.s.id}`} className="hit" x={x0(i) - gap / 2} y={Math.min(g.y1, g.y0 - 8)} width={slot} height={Math.max(8, h)}
+                    tabIndex={0} role="img" aria-label={`${g.s.label}, ${LONG_DAY.format(tOf(d.day))}: ${num(g.n)} of ${num(totals[i])}`}
+                    onPointerEnter={() => setHover({ i, id: g.s.id })} onFocus={() => setHover({ i, id: g.s.id })} onBlur={() => setHover(null)} />
+            );
+          }))}
         </svg>
         {tip && (
           <div className="chart-tip activity-tip" role="status" style={{ left: tip.left, top: tip.top }}>
@@ -397,14 +448,17 @@ function MonthCard({ days, sources, month, first, last, onMonth }: {
           </div>
         )}
       </div>
-      <div className="month-legend" role="list" aria-label="Series">
+      <div className="month-legend" role="list" aria-label="Series: point at one to focus it, click to keep it focused">
         {legend.map((x) => (
-          <div key={x.id} role="listitem" className={`month-legend-item${x.total ? "" : " zero"}`}>
+          <button key={x.id} type="button" role="listitem" aria-pressed={pinned === x.id}
+                  className={`month-legend-item${x.total ? "" : " zero"}${lit === x.id ? " lit" : ""}${lit && lit !== x.id ? " quiet" : ""}`}
+                  onPointerEnter={() => setFocus(x.id)} onPointerLeave={() => setFocus(null)}
+                  onClick={() => setPinned(pinned === x.id ? null : x.id)}>
             <i style={{ background: x.color }} />
             <span className="truncate">{x.label}</span>
             <b className="num">{num(x.total)}</b>
             <span className="faint num">{monthTotal ? `${Math.round((x.total / monthTotal) * 100)}%` : "—"}</span>
-          </div>
+          </button>
         ))}
       </div>
     </section>

@@ -13,7 +13,7 @@ import { useMesh } from "../lib/mesh";
 import { MapBoard } from "../components/MapBoard";
 import { MemoryMap } from "../components/MemoryMap";
 import { kindLabel, SourceIcon } from "../ui/brand";
-import { Badge, Button, FullText, Tip } from "../ui/kit";
+import { Badge, Button, FullText, Segmented, Tip } from "../ui/kit";
 import { attentionOf, Loading } from "./Overview";
 
 /* ----------------------------------------------------------------- model */
@@ -375,11 +375,11 @@ export function GraphPage() {
   const toolbar = (
     <div className="crumbs">
       {!subject && !kind && (
-        <div className="segmented mode-switch" role="tablist" aria-label="Graph view">
+        <Segmented label="Graph view" className="mode-switch">
           <button role="tab" aria-selected={mode === "memories"} onClick={() => openGraph(null, preferred === "memories" ? null : "memories")}>Memories</button>
           {linked && <button role="tab" aria-selected={mode === "map"} onClick={() => openGraph(null, preferred === "map" ? null : "map")}>Subjects</button>}
           <button role="tab" aria-selected={mode === "sources"} onClick={() => openGraph(null, preferred === "sources" ? null : "sources")}>Sources</button>
-        </div>
+        </Segmented>
       )}
       <button className={`crumb${target ? "" : " current"}`} onClick={() => openGraph(null, !subject && mode !== preferred ? mode : null)}><Network size={15} /> Whole memory</button>
       {kinds > 1 && subjectType && (

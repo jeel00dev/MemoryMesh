@@ -300,7 +300,7 @@ button.chip:hover { border-color: var(--line-strong); }
 /* --------------------------------------------------------------- overview */
 /* One grid, one card anatomy: tiles share label, number, note and sparkline; paired cards share height and rows. */
 .overview { display: flex; flex-direction: column; gap: 16px; }
-.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
 .tile {
   --hue: var(--green);
   display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 16px 18px 14px; overflow: hidden;
@@ -367,7 +367,7 @@ button.chip:hover { border-color: var(--line-strong); }
 .year-card { padding: 0 0 14px; box-shadow: var(--shadow-float), 0 40px 90px -56px color-mix(in srgb, var(--green) 30%, transparent); }
 .year-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
 .stat { min-width: 0; padding: 16px 20px 14px; }
-.stat + .stat { border-left: 1px solid var(--line); }
+.stat + .stat { border-left: 1px solid var(--line-strong); }
 .stat-label { color: var(--text-2); font-size: 12.5px; font-weight: 500; }
 .stat-value { margin-top: 6px; font-size: 24px; line-height: 30px; font-weight: 620; letter-spacing: -0.02em; }
 .stat-value.text { font-size: 20px; }
@@ -835,3 +835,162 @@ section:first-child > .day-head { border-radius: var(--r-lg) var(--r-lg) 0 0; }
 .mem-row i { width: 9px; height: 9px; border-radius: 3px; }
 .mem-row .faint { max-width: 150px; font-size: 11.5px; }
 .map-inspector .quote-block { margin: 0; }
+
+/* ================================================================ motion and glass
+   After Apple's Liquid Glass: what floats over content is glass (a translucent fill that blurs and brightens what is
+   behind it, a lit top edge, a fine rim), and it appears by materialising (blur and scale settling) instead of fading.
+   Everything that moves rides a spring (tokens.css: --spring-smooth, --spring-snappy, --spring-bouncy, sampled from
+   SwiftUI's presets). Corners are continuous (squircle) where the browser can draw them. */
+
+/* glass */
+.chart-tip, .tooltip, .menu, .map-results, .toast, .inspector, .zoom, .legend-card, .map-filters, .minimap-card, .map-search .input {
+  border-color: var(--glass-rim);
+  background: var(--glass-tint), var(--glass-fill);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-specular), var(--glass-shadow);
+}
+.dialog {
+  border-color: var(--glass-rim);
+  background: var(--glass-tint), color-mix(in srgb, var(--raised) 90%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-specular), 0 30px 80px -20px rgba(0, 0, 0, 0.65);
+}
+.overlay { -webkit-backdrop-filter: blur(4px) saturate(120%); backdrop-filter: blur(4px) saturate(120%); }
+
+/* glass materialises: the blur clears and the scale settles, on the snappy spring */
+@keyframes materialize { from { opacity: 0; transform: scale(0.94); filter: blur(6px); } }
+@keyframes materialize-up { from { opacity: 0; transform: translateY(12px) scale(0.96); filter: blur(6px); } }
+@keyframes materialize-dialog { from { opacity: 0; transform: translateX(-50%) translateY(10px) scale(0.95); filter: blur(8px); } }
+.menu, .tooltip, .map-results, .chart-tip { animation: materialize var(--t-snappy) var(--spring-snappy) backwards; transform-origin: top center; }
+.inspector { animation: materialize var(--t-snappy) var(--spring-snappy) backwards; transform-origin: top right; }
+.toast { animation: materialize-up var(--t-snappy) var(--spring-snappy) backwards; }
+.dialog { animation: materialize-dialog var(--t-snappy) var(--spring-snappy) backwards; }
+/* the chart's tooltip glides from bar to bar instead of jumping */
+.activity-tip { transition: left var(--t-snappy) var(--spring-snappy), top var(--t-snappy) var(--spring-snappy); }
+
+/* buttons rise a little under the pointer and sink when pressed; the primary one glows brighter */
+.btn {
+  transition: background var(--fast), border-color var(--fast), color var(--fast), box-shadow var(--t-smooth) var(--spring-smooth),
+              transform var(--t-snappy) var(--spring-snappy);
+}
+.btn:hover:not(:disabled) { transform: translateY(-1px); }
+.btn:active:not(:disabled) { transform: scale(0.97); transition-duration: 90ms; }
+.btn-primary:hover:not(:disabled) {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(0, 0, 0, 0.25), 0 14px 32px -8px color-mix(in srgb, var(--glow) 75%, transparent);
+}
+.icon-btn { transition: background var(--fast), color var(--fast), transform var(--t-snappy) var(--spring-snappy); }
+.icon-btn:active:not(:disabled) { transform: scale(0.9); }
+
+/* the rail opens and closes on the smooth spring; its items press in */
+.rail-inner { transition: width var(--t-smooth) var(--spring-smooth), box-shadow var(--t-smooth) var(--spring-smooth); }
+.rail-item { transition: background var(--fast), color var(--fast), transform var(--t-snappy) var(--spring-snappy); }
+.rail-item:active { transform: scale(0.96); }
+
+/* segmented controls: a glass pill slides to the chosen option on the bouncy spring */
+.segmented { position: relative; isolation: isolate; }
+.segmented > button { position: relative; transition: color var(--med); }
+.seg-pill {
+  position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 0; border-radius: var(--r-pill);
+  background: var(--glass-tint), var(--raised); box-shadow: var(--glass-specular), 0 2px 10px -2px rgba(0, 0, 0, 0.45);
+  transition: transform var(--t-bouncy) var(--spring-bouncy), width var(--t-bouncy) var(--spring-bouncy);
+}
+.segmented.has-pill > button[aria-selected="true"] { border-color: transparent; background: transparent; }
+
+/* cards rise into place, one after another */
+@keyframes enter { from { opacity: 0; transform: translateY(16px) scale(0.985); } }
+.content > :not(.overview), .overview > :not(.ov-light), .tiles > *, .ov-pair > * {
+  animation: enter var(--t-smooth) var(--spring-smooth) backwards;
+}
+.overview > .tiles { animation: none; }
+.tiles > :nth-child(2) { animation-delay: 45ms; }
+.tiles > :nth-child(3) { animation-delay: 90ms; }
+.tiles > :nth-child(4) { animation-delay: 135ms; }
+.overview > :nth-child(3) { animation-delay: 150ms; }
+.overview > :nth-child(4) { animation-delay: 210ms; }
+.overview > :nth-child(5) { animation-delay: 270ms; }
+.overview > :nth-child(6) { animation-delay: 330ms; }
+.ov-pair > :nth-child(2) { animation-delay: 60ms; }
+
+/* tiles lift on the snappy spring; the glow under them deepens on the smooth one */
+.tile { transition: transform var(--t-snappy) var(--spring-snappy), box-shadow var(--t-smooth) var(--spring-smooth); }
+.tile:hover { transform: translateY(-4px); }
+.tile:active { transform: translateY(-1px) scale(0.99); transition-duration: 120ms; }
+.line.clickable { transition: background var(--med); }
+
+/* the tiles are glass over the backlight: the light glows through them, as through the glass card of a lit scene */
+.tile {
+  background: var(--card-light), color-mix(in srgb, var(--card) 68%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  backdrop-filter: blur(22px) saturate(165%);
+  border-color: color-mix(in srgb, var(--glass-rim) 60%, var(--line-strong));
+}
+.light .tile { background: var(--card-light), color-mix(in srgb, var(--card) 74%, transparent); }
+
+/* the overview's backlight: green and yellow light behind the cards, breathing very slowly */
+.overview { position: relative; isolation: isolate; }
+.ov-light {
+  position: absolute; z-index: -1; top: -90px; left: 2%; right: 6%; height: 420px; pointer-events: none;
+  background:
+    radial-gradient(30% 34% at 40% 46%, var(--backlight-a), transparent 72%),
+    radial-gradient(20% 26% at 66% 40%, var(--backlight-b), transparent 70%),
+    radial-gradient(24% 30% at 15% 52%, var(--backlight-c), transparent 72%);
+  filter: blur(28px);
+  animation: breathe 10s ease-in-out infinite alternate;
+}
+@keyframes breathe { from { opacity: 0.82; transform: scale(0.97); } to { opacity: 1; transform: scale(1.03); } }
+
+/* the month chart */
+.activity-chart .grid { stroke: var(--line); stroke-dasharray: 2 6; }
+.activity-chart .grid.base { stroke: var(--line-strong); stroke-dasharray: none; }
+.activity-chart .track { fill: rgba(255, 255, 255, 0.022); transition: fill var(--t-smooth) var(--spring-smooth); }
+.activity-chart .track.on { fill: rgba(255, 255, 255, 0.075); }
+.activity-chart .bar {
+  transform-box: fill-box; transform-origin: 50% 100%;
+  animation: grow var(--t-bouncy) var(--spring-snappy) backwards; animation-delay: calc(var(--i, 0) * 14ms);
+  transition: opacity var(--t-smooth) var(--spring-smooth);
+}
+@keyframes grow { from { transform: scaleY(0.02); } }
+.activity-chart .bar.dim { opacity: 0.32; }
+.activity-chart .seg { transition: opacity var(--t-smooth) var(--spring-smooth), filter var(--med); }
+.activity-chart .seg.fade { opacity: 0.16; }
+.activity-chart .seg.other { opacity: 0.55; }
+.activity-chart .seg.other.fade { opacity: 0.1; }
+.activity-chart .seg.on { filter: brightness(1.2) saturate(1.1); }
+.activity-chart .gloss { pointer-events: none; }
+.activity-chart .hit { fill: transparent; outline: none; cursor: default; }
+.activity-chart .hit:focus-visible { stroke: var(--focus); stroke-width: 2px; }
+.activity-chart .avg line { stroke: var(--text-3); stroke-dasharray: 4 5; opacity: 0.7; }
+.activity-chart .avg text { fill: var(--text-3); font-size: 11px; font-weight: 550; }
+.activity-chart .axis { transition: fill var(--med); }
+.activity-chart .axis.on { fill: var(--text); font-weight: 600; }
+.month-legend-item { border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+                     margin: 0 -8px; padding: 0 8px; transition: background var(--med), opacity var(--t-smooth) var(--spring-smooth); }
+.month-legend-item:hover, .month-legend-item.lit { background: var(--hover); color: var(--text); }
+.month-legend-item.quiet { opacity: 0.45; }
+.month-legend-item[aria-pressed="true"] { background: var(--active); }
+
+/* the year grid: a day swells under the pointer on the bouncy spring */
+.heat { transform-box: fill-box; transform-origin: center; transition: transform var(--t-bouncy) var(--spring-bouncy), opacity var(--fast); }
+.heat:hover { transform: scale(1.4); }
+
+/* continuous corners, where the browser draws them: a little larger radius keeps the same visual size */
+@supports (corner-shape: squircle) {
+  :root, .light { --r-lg: 15px; --r-xl: 18px; --r-2xl: 23px; }
+  .card, .btn, .segmented, .seg-pill, .chart-tip, .tooltip, .menu, .dialog, .toast, .inspector, .zoom, .map-filters, .minimap-card,
+  .map-wrap, .board, .quote-block, .input, .month-step, .panel {
+    corner-shape: superellipse(1.6);
+  }
+}
+
+/* light theme: the chart's tracks and highlights are dark on light */
+.light .activity-chart .track { fill: rgba(15, 23, 42, 0.03); }
+.light .activity-chart .track.on { fill: rgba(15, 23, 42, 0.07); }
+.light .overlay { background: rgba(15, 23, 42, 0.18); }
+
+/* less motion when asked */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important;
+                           transition-duration: 1ms !important; }
+}

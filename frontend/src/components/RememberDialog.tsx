@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from
 import { api, ApiError } from "../api";
 import { ACTION, attr, summary } from "../lib/format";
 import { useMesh } from "../lib/mesh";
-import { Button, Dot, MOD, useToast } from "../ui/kit";
+import { Button, Dot, MOD, Segmented, useToast } from "../ui/kit";
 
 type Mode = "fact" | "message";
 type Kind = "observed" | "reported" | "planned";
@@ -48,6 +48,14 @@ export function RememberDialog() {
     if (mode === "message") setSource((s) => sources.find((x) => x.id === s && x.kind === "chat") ? s : (sources.find((x) => x.kind === "chat")?.id ?? s));
   }, [mode, sources]);
 
+  const example = useMemo(() => {
+    for (const subj of catalog?.subjects ?? []) for (const f of subj.facts) {
+      if (f.attribute !== attribute) continue;
+      if (f.member) return f.member;
+      if (f.value !== null && f.value !== undefined && typeof f.value !== "boolean") return String(f.value);
+    }
+    return "";
+  }, [catalog, attribute]);
   const ready = mode === "fact" ? !!(entity.trim() && attribute && val.trim() && source && (spec?.required_context ?? []).every((d) => context[d]))
                                 : !!(text.trim() && source);
 
@@ -103,16 +111,16 @@ export function RememberDialog() {
               <Dialog.Close asChild><Button size="sm" icon variant="ghost" aria-label="Close"><X size={16} /></Button></Dialog.Close>
             </div>
             <div className="dialog-body">
-              <div className="segmented" role="tablist" aria-label="What to add">
+              <Segmented label="What to add">
                 <button type="button" role="tab" aria-selected={mode === "fact"} onClick={() => setMode("fact")}>A fact</button>
                 <button type="button" role="tab" aria-selected={mode === "message"} onClick={() => setMode("message")}>A message</button>
-              </div>
+              </Segmented>
 
               {mode === "fact" ? (
                 <>
                   <div className="fields">
                     <label className="field"><span>Subject</span>
-                      <input className="input" list="mm-subjects" value={entity} onChange={(e) => setEntity(e.target.value)} placeholder="pay-api-01" autoFocus />
+                      <input className="input" list="mm-subjects" value={entity} onChange={(e) => setEntity(e.target.value)} placeholder={catalog?.subjects.find((x) => !spec?.entity_type || x.type === spec.entity_type)?.entity ?? "server-01"} autoFocus />
                       <datalist id="mm-subjects">{catalog?.subjects.map((s) => <option key={s.entity} value={s.entity} />)}</datalist>
                     </label>
                     <label className="field"><span>Fact</span>
@@ -120,8 +128,8 @@ export function RememberDialog() {
                         {attributes.map((a) => <option key={a.name} value={a.name}>{attr(a.name)}</option>)}
                       </select>
                     </label>
-                    <label className="field"><span>{spec?.cardinality === "many" ? "Version" : "Value"}</span>
-                      <input className="input" value={val} onChange={(e) => setVal(e.target.value)} placeholder="3.12" />
+                    <label className="field"><span>{spec?.cardinality === "many" ? "Which one" : "Value"}</span>
+                      <input className="input" value={val} onChange={(e) => setVal(e.target.value)} placeholder={example} />
                     </label>
                     {(spec?.context ?? []).map((dim) => (
                       <label className="field" key={dim}><span>{dim === "env" ? "Environment" : attr(dim)}</span>
@@ -133,10 +141,10 @@ export function RememberDialog() {
                     ))}
                     {spec?.cardinality === "many" && (
                       <label className="field"><span>State</span>
-                        <div className="segmented">
+                        <Segmented label="State">
                           <button type="button" aria-selected={!removed} onClick={() => setRemoved(false)}>Installed</button>
                           <button type="button" aria-selected={removed} onClick={() => setRemoved(true)}>Removed</button>
-                        </div>
+                        </Segmented>
                       </label>
                     )}
                   </div>
@@ -149,13 +157,13 @@ export function RememberDialog() {
                     </label>
                   </div>
                   <div className="field"><span>It is</span>
-                    <div className="segmented">
+                    <Segmented label="It is">
                       {(["observed", "reported", "planned"] as Kind[]).map((k) => (
                         <button type="button" key={k} aria-selected={kind === k} onClick={() => setKind(k)}>
                           {k === "observed" ? "Observed" : k === "reported" ? "Reported" : "Planned"}
                         </button>
                       ))}
-                    </div>
+                    </Segmented>
                   </div>
                 </>
               ) : (

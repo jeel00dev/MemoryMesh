@@ -5,6 +5,55 @@ import type { Tone } from "../lib/format";
 
 export const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 
+/* ------------------------------------------------------------ segmented */
+/** Options side by side; a glass pill slides to the chosen one (`aria-selected`) on a spring, as in Apple's
+ *  segmented controls. Children are the option buttons. */
+export function Segmented({ label, className = "", children }: { label: string; className?: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const place = () => {
+      const on = el.querySelector<HTMLElement>(':scope > [aria-selected="true"]');
+      setPill(on ? { x: on.offsetLeft, w: on.offsetWidth } : null);
+    };
+    place();
+    const watch = new MutationObserver(place);
+    watch.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-selected"] });
+    const size = new ResizeObserver(place);
+    size.observe(el);
+    return () => { watch.disconnect(); size.disconnect(); };
+  }, []);
+  return (
+    <div ref={box} className={`segmented${pill ? " has-pill" : ""} ${className}`} role="tablist" aria-label={label}>
+      {pill && <span className="seg-pill" aria-hidden="true" style={{ transform: `translateX(${pill.x}px)`, width: pill.w }} />}
+      {children}
+    </div>
+  );
+}
+
+/** A number that counts up to its value once, when it first appears (skipped when motion is reduced). */
+export function useCountUp(value: number, ms = 900): number {
+  const [shown, setShown] = useState(value);
+  const done = useRef(false);
+  useLayoutEffect(() => {
+    if (done.current || value === 0 || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { setShown(value); return; }
+    done.current = true;
+    const start = performance.now();
+    let frame = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / ms);
+      const eased = 1 - (1 + 7 * t) * Math.exp(-7 * t);  // a critically damped spring, settled at the end
+      setShown(t >= 1 ? value : Math.round(value * Math.min(1, eased / (1 - 8 * Math.exp(-7)))));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [value, ms]);
+  return shown;
+}
+
 /* ------------------------------------------------------------ full text */
 /** What a source said, whatever its length: a one-liner or a summary shows whole; a long paragraph shows its first
  *  `lines` lines and a toggle to read all of it. Line breaks in the text are kept. */

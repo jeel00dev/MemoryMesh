@@ -6,7 +6,7 @@ import { api, type Decision, type Message } from "../api";
 import { ACTION, attr, ctx, dayOf, dayStart, ms, num, short, stated, summary, timeOf, when, type Tone } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { SourceIcon } from "../ui/brand";
-import { Badge, Button, Empty, FullText, Tip } from "../ui/kit";
+import { Badge, Button, Empty, FullText, Segmented, Tip } from "../ui/kit";
 
 const PAGE = 120;
 const FILTERS: { id: string; label: string; actions: string[] | null }[] = [
@@ -87,13 +87,13 @@ export function ActivityPage() {
     <>
       {pending.length > 0 && <InboxCard messages={pending} />}
       <div className="toolbar">
-        <div className="segmented" role="tablist" aria-label="Filter decisions">
+        <Segmented label="Filter decisions">
           {FILTERS.map((f) => (
             <button key={f.id} role="tab" aria-selected={filter === f.id} onClick={() => setFilter(f.id)}>
               {f.label}<span className="count">{num(countOf(f))}</span>
             </button>
           ))}
-        </div>
+        </Segmented>
         <div className="grow" />
         <div className="search" style={{ width: 280 }}>
           <Search size={15} />
