@@ -1,11 +1,13 @@
 /* Design tokens, taken from the Z.ai code editor (sampled from a screenshot, 5 Dec 2026):
      frame #1a1a1a · main panel #171717 (border #2e2e2e) · cards #1f1f1f / #262626 (border #3b3b3b) · selected row #313131
-     text #e5e5e5 / #939393 · blue #00a6f4 for selection, #13668d for the primary action
-     red #fb2c36, yellow #ffca28, green #00c950: used sparingly, for status only.
+     text #e5e5e5 / #939393. Colour comes from the editor's file and diff colours only (6 Dec 2026): yellow, red,
+     orange, purple and green, each a small family; green is also the accent (primary action, focus, selection).
    Two deliberate changes: tertiary text is #8f8f8f instead of #606060 (which reads at 2.6:1; every text colour here
    is at least 4.5:1 on its surface), and red text uses #ff6467 because #fb2c36 is just under 4.5:1 on cards.
-   Chart marks are blue (supports), red (disputes) and a darker green (confirmations), checked for colour-blind
-   separation; green never sits next to red. Dark is the default; `.light` switches the whole app.
+   Chart marks: green (supports, changes), purple (confirmations), orange (set aside), red (disputes); categories in a
+   fixed order (green, yellow, red, purple, orange) checked for colour-blind separation: red never sits next to orange
+   or green. Cards float: a top light, a contact shadow and a long soft one, and the key ones cast their own colour.
+   Dark is the default; `.light` switches the whole app.
    Corners, measured on the same screenshot: window 18px, floating cards 14px, panels and inner cards 12px,
    icon buttons 8px, rows 7–8px, chips fully round. */
 
@@ -31,50 +33,56 @@
   --text-2: #ababab;
   --text-3: #8f8f8f;
 
-  /* accent: one blue */
-  --accent: #13668d;
-  --accent-hover: #17749f;
+  /* accent: green (white text on #15803d is 5.0:1) */
+  --accent: #15803d;
+  --accent-hover: #116b33;
   --accent-ink: #ffffff;
-  --accent-text: #00a6f4;
-  --accent-soft: rgba(0, 166, 244, 0.12);
-  --accent-soft-2: rgba(0, 166, 244, 0.22);
-  --glow: #00a6f4;
-  --focus: #00a6f4;
+  --accent-text: #4ade80;
+  --accent-soft: rgba(34, 197, 94, 0.12);
+  --accent-soft-2: rgba(34, 197, 94, 0.22);
+  --glow: #22c55e;
+  --focus: #22c55e;
+
+  /* the five colours, each a family: a bright step (accents, glows, the map), a second step, a quiet fill */
+  --green: #22c55e;  --green-2: #86efac;  --green-soft: rgba(34, 197, 94, 0.12);
+  --yellow: #facc15; --yellow-2: #fde68a; --yellow-soft: rgba(250, 204, 21, 0.12);
+  --orange: #fb923c; --orange-2: #fdba74; --orange-soft: rgba(251, 146, 60, 0.12);
+  --red: #f87171;    --red-2: #fca5a5;    --red-soft: rgba(248, 113, 113, 0.12);
+  --purple: #a78bfa; --purple-2: #c4b5fd; --purple-soft: rgba(167, 139, 250, 0.12);
+  --gray-1: #a3a3a3; --gray-2: #737373;   --gray-3: #4d4d50;
 
   /* status: text and a quiet fill */
-  --ok: #00c950;   --ok-bg: rgba(0, 201, 80, 0.1);
-  --warn: #ffca28; --warn-bg: rgba(255, 202, 40, 0.1);
-  --bad: #ff6467;  --bad-bg: rgba(251, 44, 54, 0.12);
+  --ok: #4ade80;   --ok-bg: rgba(34, 197, 94, 0.1);
+  --warn: #facc15; --warn-bg: rgba(250, 204, 21, 0.1);
+  --bad: #f87171;  --bad-bg: rgba(248, 113, 113, 0.12);
   --mute: #ababab; --mute-bg: rgba(255, 255, 255, 0.06);
 
-  /* data marks (validated with the dataviz checks on #1f1f1f and #171717) */
-  --mark: #00a6f4;            /* supports, the value being read, changes */
-  --mark-2: #00a63e;          /* confirmations */
-  --mark-dispute: #fb2c36;    /* disputes */
+  /* data marks */
+  --mark: #22c55e;            /* supports, the value being read, changes */
+  --mark-2: #a78bfa;          /* confirmations */
+  --mark-3: #fb923c;          /* set aside: rejected or paused */
+  --mark-dispute: #f87171;    /* disputes */
   --mark-neutral: #6b6b6b;    /* everything else */
-  --belief: rgba(0, 166, 244, 0.2);
+  --belief: rgba(34, 197, 94, 0.2);
   --belief-old: rgba(255, 255, 255, 0.06);
-  --belief-dispute: rgba(251, 44, 54, 0.2);
-  /* categories (sources, kinds) in a fixed order; a ninth folds into grey. Validated on #1b1b1d: CVD ΔE >= 10.1 */
-  --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05;
-  --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263; --cat-other: #6b6b6b;
-  /* one-hue ramp for counts per day (the year grid): brighter is more */
-  --heat-0: #232326; --heat-1: #0f4a96; --heat-2: #1b64be; --heat-3: #338ced; --heat-4: #84b9f3;
+  --belief-dispute: rgba(248, 113, 113, 0.2);
+  /* categories (sources, kinds) in a fixed order: green, yellow, red, purple, orange; a sixth folds into grey.
+     Validated on #1b1b1d: every step in the lightness band, CVD ΔE >= 8.3, normal vision ΔE >= 18.9 */
+  --cat-1: #10883a; --cat-2: #c29309; --cat-3: #e24a52; --cat-4: #a587f5; --cat-5: #e87b2f; --cat-other: #6b6b6b;
+  /* one green ramp for counts per day (the year grid): brighter is more */
+  --heat-0: #232326; --heat-1: #0e4429; --heat-2: #006d32; --heat-3: #26a641; --heat-4: #39d353;
 
   /* node graph: neutral headers, a small coloured dot per kind (like file-type icons) */
   --node-body: #1f1f1f;
   --node-head: #262626;
-  --node-source: #ffca28;
-  --node-evidence: #ff8904;
-  --node-fact: #00a6f4;
-  --node-conclusion: #a684ff;
+  --node-source: #facc15;
+  --node-evidence: #fb923c;
+  --node-fact: #22c55e;
+  --node-conclusion: #a78bfa;
   --board: #101011;
   --board-dot: rgba(255, 255, 255, 0.07);
 
-  /* the memory map: one hue per kind of subject and of link (used at low opacity for links), frames */
-  --t-blue: #00a6f4; --t-teal: #00bba7; --t-green: #00c950; --t-lime: #9ae600; --t-yellow: #ffca28; --t-amber: #ffb900;
-  --t-orange: #ff8904; --t-red: #ff6467; --t-pink: #f6339a; --t-violet: #a684ff; --t-purple: #c27aff; --t-gray: #8f8f8f;
-  --t-slate: #62748e;
+  /* the memory map takes its colours from the five families above; frames */
   --frame-fill: rgba(255, 255, 255, 0.022);
   --frame-line: rgba(255, 255, 255, 0.07);
 
@@ -96,11 +104,20 @@
   --r-2xl: 18px;
   --r-pill: 999px;
 
-  /* depth: cards lift off the canvas with a faint top light and a soft two-layer shadow */
+  /* depth: cards float over the canvas with a top light, a contact shadow and a long soft shadow; the key ones also
+     cast their own colour (--glow-mix of it) onto the canvas below */
   --shadow-xs: none;
   --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 1px 2px rgba(0, 0, 0, 0.55), 0 10px 28px -12px rgba(0, 0, 0, 0.8);
+  --shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 26px -10px rgba(0, 0, 0, 0.65),
+                  0 36px 72px -26px rgba(0, 0, 0, 0.9);
+  --shadow-float-hover: inset 0 1px 0 rgba(255, 255, 255, 0.085), 0 2px 4px rgba(0, 0, 0, 0.5), 0 18px 34px -12px rgba(0, 0, 0, 0.7),
+                        0 48px 92px -30px rgba(0, 0, 0, 0.95);
+  --card-light: linear-gradient(180deg, rgba(255, 255, 255, 0.032) 0%, rgba(255, 255, 255, 0) 46%);
+  --glow-mix: 46%;
+  --panel-glow-1: rgba(34, 197, 94, 0.085);
+  --panel-glow-2: rgba(250, 204, 21, 0.05);
   --shadow-node: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 28px -12px rgba(0, 0, 0, 0.85);
-  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 18px 44px -10px rgba(0, 0, 0, 0.75);
+  --shadow-pop: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(255, 255, 255, 0.04), 0 24px 56px -14px rgba(0, 0, 0, 0.85);
   --overlay: rgba(0, 0, 0, 0.6);
 
   /* type */
@@ -127,39 +144,42 @@
   --text: #171717;
   --text-2: #525252;
   --text-3: #6b6b6b;
-  --accent: #13668d;
-  --accent-hover: #0f5878;
+  --accent: #15803d;
+  --accent-hover: #166534;
   --accent-ink: #ffffff;
-  --accent-text: #0069a8;
-  --accent-soft: rgba(0, 132, 209, 0.1);
-  --accent-soft-2: rgba(0, 132, 209, 0.18);
-  --glow: #0084d1;
-  --focus: #0084d1;
+  --accent-text: #15803d;
+  --accent-soft: rgba(22, 163, 74, 0.1);
+  --accent-soft-2: rgba(22, 163, 74, 0.18);
+  --glow: #16a34a;
+  --focus: #16a34a;
+  --green: #16a34a;  --green-2: #4ade80;  --green-soft: rgba(22, 163, 74, 0.1);
+  --yellow: #ca8a04; --yellow-2: #facc15; --yellow-soft: rgba(202, 138, 4, 0.12);
+  --orange: #ea580c; --orange-2: #fb923c; --orange-soft: rgba(234, 88, 12, 0.1);
+  --red: #dc2626;    --red-2: #f87171;    --red-soft: rgba(220, 38, 38, 0.08);
+  --purple: #7c3aed; --purple-2: #a78bfa; --purple-soft: rgba(124, 58, 237, 0.08);
+  --gray-1: #737373; --gray-2: #a3a3a3;   --gray-3: #d4d4d4;
   --ok: #016630;   --ok-bg: rgba(0, 166, 62, 0.1);
   --warn: #894b00; --warn-bg: rgba(255, 185, 0, 0.14);
   --bad: #c10007;  --bad-bg: rgba(231, 0, 11, 0.08);
   --mute: #525252; --mute-bg: rgba(0, 0, 0, 0.05);
-  --mark: #0084d1;
-  --mark-2: #00a63e;
-  --mark-dispute: #e7000b;
+  --mark: #16a34a;
+  --mark-2: #7c3aed;
+  --mark-3: #ea580c;
+  --mark-dispute: #dc2626;
   --mark-neutral: #a3a3a3;
-  --belief: rgba(0, 132, 209, 0.14);
+  --belief: rgba(22, 163, 74, 0.14);
   --belief-old: rgba(0, 0, 0, 0.05);
-  --belief-dispute: rgba(231, 0, 11, 0.12);
-  /* validated on #ffffff: CVD ΔE >= 11.8; four sit under 3:1, so every series is named in the legend with its total */
-  --cat-1: #257de0; --cat-2: #f47230; --cat-3: #00b894; --cat-4: #f2a600;
-  --cat-5: #ee7fac; --cat-6: #008a17; --cat-7: #6a4ce2; --cat-8: #ec4647; --cat-other: #a3a3a3;
-  --heat-0: #eceef1; --heat-1: #b6d5f8; --heat-2: #6aabf1; --heat-3: #257de0; --heat-4: #1757ac;
+  --belief-dispute: rgba(220, 38, 38, 0.12);
+  /* validated on #ffffff: CVD ΔE >= 9.9; the yellow sits at 2.9:1, so every series is named in the legend with its total */
+  --cat-1: #15803d; --cat-2: #ca8a04; --cat-3: #dc2626; --cat-4: #7c3aed; --cat-5: #ea580c; --cat-other: #a3a3a3;
+  --heat-0: #ebedf0; --heat-1: #9be9a8; --heat-2: #40c463; --heat-3: #30a14e; --heat-4: #216e39;
   --node-body: #ffffff;
   --node-head: #f5f5f5;
-  --node-source: #d08700;
-  --node-evidence: #f54900;
-  --node-fact: #0084d1;
-  --node-conclusion: #7f22fe;
+  --node-source: #ca8a04;
+  --node-evidence: #ea580c;
+  --node-fact: #16a34a;
+  --node-conclusion: #7c3aed;
   --board: #f4f5f7;
-  --t-blue: #0084d1; --t-teal: #009689; --t-green: #00a63e; --t-lime: #5ea500; --t-yellow: #d08700; --t-amber: #e17100;
-  --t-orange: #f54900; --t-red: #e7000b; --t-pink: #e60076; --t-violet: #7f22fe; --t-purple: #9810fa; --t-gray: #737373;
-  --t-slate: #62748e;
   --frame-fill: rgba(15, 23, 42, 0.03);
   --frame-line: rgba(15, 23, 42, 0.1);
   --board-dot: rgba(0, 0, 0, 0.12);
@@ -169,6 +189,14 @@
   --scroll: rgba(0, 0, 0, 0.18);
   --scroll-hover: rgba(0, 0, 0, 0.3);
   --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 20px -8px rgba(16, 24, 40, 0.14);
+  --shadow-float: 0 0 0 1px rgba(16, 24, 40, 0.02), 0 1px 2px rgba(16, 24, 40, 0.06), 0 10px 22px -8px rgba(16, 24, 40, 0.13),
+                  0 30px 60px -22px rgba(16, 24, 40, 0.22);
+  --shadow-float-hover: 0 0 0 1px rgba(16, 24, 40, 0.02), 0 2px 4px rgba(16, 24, 40, 0.07), 0 16px 30px -10px rgba(16, 24, 40, 0.17),
+                        0 42px 80px -26px rgba(16, 24, 40, 0.28);
+  --card-light: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 100%);
+  --glow-mix: 30%;
+  --panel-glow-1: rgba(22, 163, 74, 0.07);
+  --panel-glow-2: rgba(202, 138, 4, 0.05);
   --shadow-node: 0 10px 24px -12px rgba(0, 0, 0, 0.25);
   --shadow-pop: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 16px 40px -12px rgba(0, 0, 0, 0.22);
   --overlay: rgba(0, 0, 0, 0.28);

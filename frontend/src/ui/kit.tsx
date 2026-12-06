@@ -1,9 +1,35 @@
 import { Check, CircleAlert, CircleCheck, Copy, Info, X } from "lucide-react";
 import { Tooltip } from "radix-ui";
-import { createContext, useCallback, useContext, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import type { Tone } from "../lib/format";
 
 export const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
+
+/* ------------------------------------------------------------ full text */
+/** What a source said, whatever its length: a one-liner or a summary shows whole; a long paragraph shows its first
+ *  `lines` lines and a toggle to read all of it. Line breaks in the text are kept. */
+export function FullText({ text, lines = 6, quote = true }: { text: string; lines?: number; quote?: boolean }) {
+  const body = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (el && !open) setLong(el.scrollHeight > el.clientHeight + 2);
+  }, [text, lines, open]);
+  const words = text.trim().split(/\s+/).length;
+  return (
+    <div className="quote-block full-text">
+      <div ref={body} className={`full-text-body${open ? " open" : ""}`} style={open ? undefined : { WebkitLineClamp: lines }}>
+        {quote ? `“${text}”` : text}
+      </div>
+      {(long || open) && (
+        <button type="button" className="full-text-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {open ? "Show less" : `Show all · ${words} words`}
+        </button>
+      )}
+    </div>
+  );
+}
 
 /* ---------------------------------------------------------------- button */
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {

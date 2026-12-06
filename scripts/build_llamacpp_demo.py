@@ -112,8 +112,6 @@ def clean_feature(phrase: str) -> str:
     p = p.strip(" .:-")
     if NOT_A_FEATURE.search(p) or len(p) < 3 or p.lower() in GENERIC:
         return ""
-    if len(p) > 40:
-        p = p[:40].rsplit(" ", 1)[0] + "…"
     return p[:1].upper() + p[1:]
 
 
@@ -173,7 +171,7 @@ def clean_model(phrase: str) -> str:
                  r"llm_type|\+)\b|,", p, maxsplit=1, flags=re.IGNORECASE)[0]
     p = re.sub(r"(?:ForCausalLM\w*|ForConditionalGeneration|Model)$", "", p.strip(" .:-"))
     p = re.sub(r"[\s-]+(?:vision|audio|input|multimodal|exp)(?:[\s+-]+(?:vision|audio|input|multimodal|exp))*$", "", p, flags=re.IGNORECASE)
-    return p.strip(" .:-")[:32]
+    return p.strip(" .:-")
 
 
 def build(repo: Path, out: Path) -> None:
@@ -276,8 +274,6 @@ def build(repo: Path, out: Path) -> None:
             area = area or "server"
             what = m.group(2) if m else o_subject
             name = clean_feature(what) or re.sub(r"\s*\(#\d+\)", "", what).replace("`", "").strip(" .")
-            if len(name) > 40:
-                name = name[:40].rsplit(" ", 1)[0] + "…"
             eid = event(o_when, "git", f"{o_sha} {o_subject}",
                         [claim(area, "area.supports", name[:1].upper() + name[1:], since=o_when, exact=True, quote=o_subject)])
         event(when, "git", f"{sha} {subject}", [], retracts=eid)

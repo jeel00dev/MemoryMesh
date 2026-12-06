@@ -13,7 +13,7 @@ import { useMesh } from "../lib/mesh";
 import { MapBoard } from "../components/MapBoard";
 import { MemoryMap } from "../components/MemoryMap";
 import { kindLabel, SourceIcon } from "../ui/brand";
-import { Badge, Button, Tip } from "../ui/kit";
+import { Badge, Button, FullText, Tip } from "../ui/kit";
 import { attentionOf, Loading } from "./Overview";
 
 /* ----------------------------------------------------------------- model */
@@ -717,7 +717,7 @@ function Inspector({ title, sub, onClose, children }: { title: ReactNode; sub?: 
     <aside className="inspector">
       <div className="inspector-head">
         <div className="grow" style={{ minWidth: 0 }}>
-          <div className="inspector-title truncate">{title}</div>
+          <div className="inspector-title">{title}</div>
           {sub && <div className="inspector-sub">{sub}</div>}
         </div>
         {onClose && <button className="icon-btn" onClick={onClose} aria-label="Clear selection"><X size={15} /></button>}
@@ -752,7 +752,7 @@ function LineageInspector({ lineage, id, many, onOpen, onClose }: { lineage: Lin
     const inc = lineage.edges.filter((e) => e.to === obs.id && LINK_WORD[e.kind]);
     return (
       <Inspector title={src?.name ?? obs.source} sub={<>arrived {when(obs.recorded_at)} · <span className="mono">{obs.observation}</span></>} onClose={onClose}>
-        {obs.text && <div className="quote-block">“{obs.text}”</div>}
+        {obs.text && <FullText text={obs.text} />}
         <div className="kv-list">
           {claims.map((c) => {
             const f = lineage.facts.find((x) => x.id === c.to);

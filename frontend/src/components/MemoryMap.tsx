@@ -9,29 +9,29 @@ import type { Catalog, MapFact, MapItem, MemoryMap as MapData } from "../api";
 import { attr, ctx, nameOf, num, stamp, summary, typeLabel, typeRank, value } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { kindLabel, SourceIcon } from "../ui/brand";
-import { Button } from "../ui/kit";
+import { Button, FullText } from "../ui/kit";
 import { FRAME_GAP, FRAME_HEAD, FRAME_PAD, NODE_H, NODE_W, NodeScene, ROW_GAP, type Layout, type Link, type MFrame, type MNode } from "./MapBoard";
 
 /* ----------------------------------------------------------------- states */
 export const STATES: Record<string, { label: string; color: string; note: string }> = {
-  saved: { label: "Saved", color: "--t-green", note: "Held now, backed by sources strong enough to decide" },
-  disputed: { label: "Disputed", color: "--t-red", note: "Sources of equal weight disagree; the memory holds both sides" },
-  planned: { label: "Planned", color: "--t-blue", note: "Announced for later: kept as a plan, not as a fact" },
-  pending: { label: "Pending", color: "--t-amber", note: "Too weak to decide alone: waits for a stronger source" },
-  needs_context: { label: "Needs context", color: "--t-lime", note: "Does not say which case it means (a backend, a model)" },
-  hypothetical: { label: "Hypothetical", color: "--t-pink", note: "A what-if: never becomes a fact" },
-  past: { label: "Past value", color: "--t-teal", note: "Held before the current value replaced it" },
-  corrected: { label: "Corrected", color: "--t-violet", note: "Amended by the source that said it" },
-  withdrawn: { label: "Withdrawn", color: "--t-slate", note: "Taken back by its source (a revert, a retraction)" },
-  overruled: { label: "Overruled", color: "--t-orange", note: "Outweighed by a stronger source" },
-  rejected: { label: "Rejected", color: "--t-gray", note: "From a source below the weight that counts" },
+  saved: { label: "Saved", color: "--green", note: "Held now, backed by sources strong enough to decide" },
+  disputed: { label: "Disputed", color: "--red", note: "Sources of equal weight disagree; the memory holds both sides" },
+  planned: { label: "Planned", color: "--purple", note: "Announced for later: kept as a plan, not as a fact" },
+  pending: { label: "Pending", color: "--yellow", note: "Too weak to decide alone: waits for a stronger source" },
+  needs_context: { label: "Needs context", color: "--yellow-2", note: "Does not say which case it means (a backend, a model)" },
+  hypothetical: { label: "Hypothetical", color: "--purple-2", note: "A what-if: never becomes a fact" },
+  past: { label: "Past value", color: "--gray-1", note: "Held before the current value replaced it" },
+  corrected: { label: "Corrected", color: "--orange-2", note: "Amended by the source that said it" },
+  withdrawn: { label: "Withdrawn", color: "--gray-2", note: "Taken back by its source (a revert, a retraction)" },
+  overruled: { label: "Overruled", color: "--orange", note: "Outweighed by a stronger source" },
+  rejected: { label: "Rejected", color: "--gray-3", note: "From a source below the weight that counts" },
 };
 const ORDER = Object.keys(STATES);
-const CAT = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5", "--cat-6", "--cat-7", "--cat-8"];
-/** A source's colour, as in the overview's chart: by evidence over the memory's life, eight hues, then grey. */
+const CAT = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5"];
+/** A source's colour, as in the overview's chart: by evidence over the memory's life, the five colours, then grey. */
 export function sourceColors(sources: { id: string; observations: number }[]): Map<string, string> {
   const ranked = [...sources].sort((a, b) => b.observations - a.observations || a.id.localeCompare(b.id));
-  return new Map(ranked.map((s, i) => [s.id, i < 8 && s.observations > 0 ? CAT[i] : "--cat-other"]));
+  return new Map(ranked.map((s, i) => [s.id, i < CAT.length && s.observations > 0 ? CAT[i] : "--cat-other"]));
 }
 
 /* ----------------------------------------------------------------- words */
@@ -99,8 +99,8 @@ export function buildMemoryLayout(catalog: Catalog, data: MapData): MemoryLayout
   // one frame's nodes, packed into lanes; positions relative to the frame
   const frames: (MFrame & { members: MNode[] })[] = [];
   const frameRank = (id: string) => (id.startsWith("src:") ? -1 : id.startsWith("team:") ? 0 : id.startsWith("ns:") ? 1 : id.startsWith("group:") ? 3 : 2);
-  const tintOf = (id: string) => (id.startsWith("src:") ? undefined : id.startsWith("team:") ? "--t-blue" : id.startsWith("ns:") ? "--t-violet"
-    : id.startsWith("group:") ? "--t-amber" : "--t-teal");
+  const tintOf = (id: string) => (id.startsWith("src:") ? undefined : id.startsWith("team:") ? "--purple" : id.startsWith("ns:") ? "--orange"
+    : id.startsWith("group:") ? "--yellow" : "--green");
   for (const [frameId, entities] of subjectsOf) {
     const shared = entities.length > 1;
     const members: MNode[] = [];
@@ -269,7 +269,7 @@ export function MemoryMap({ catalog, data, toolbar, onOpenLineage }: {
 /* ----------------------------------------------------------------- inspector */
 function StateBadge({ state }: { state: string }) {
   const st = STATES[state];
-  return <span className="state-badge"><i style={{ background: `var(${st?.color ?? "--t-gray"})` }} />{st?.label ?? state}</span>;
+  return <span className="state-badge"><i style={{ background: `var(${st?.color ?? "--gray-1"})` }} />{st?.label ?? state}</span>;
 }
 
 function MemoryInspector({ node, layout: L, data, onClose, onFocus, onOpen, onOpenLineage }: {
@@ -349,7 +349,7 @@ function MemoryInspector({ node, layout: L, data, onClose, onFocus, onOpen, onOp
         {i.reason && !["corrected", "withdrawn"].includes(i.state) && (
           <div className="state-reason">{summary(i.reason).replace(/\s*\b(?:in|by)\s+[A-Z]\d{3,}\b/g, "").replace(/\b[A-Z]\d{3,}\b/g, "a later report")}</div>
         )}
-        {i.text && <blockquote className="quote-block">{i.text}</blockquote>}
+        {i.text && <FullText text={i.text} />}
         <div className="row" style={{ flexWrap: "wrap" }}>
           {i.fact && L.byId.has(`f:${i.fact}`) && <Button size="sm" variant="secondary" onClick={() => onFocus(`f:${i.fact}`)}>The fact it is about</Button>}
           {i.corrected_to && L.byId.has(`f:${i.corrected_to}`) && <Button size="sm" variant="secondary" onClick={() => onFocus(`f:${i.corrected_to}`)}>What it was corrected to</Button>}
@@ -361,7 +361,7 @@ function MemoryInspector({ node, layout: L, data, onClose, onFocus, onOpen, onOp
     <aside className="inspector map-inspector">
       <div className="inspector-head">
         <div className="grow" style={{ minWidth: 0 }}>
-          <div className="inspector-title truncate">{node.name}</div>
+          <div className="inspector-title">{node.name}</div>
           <div className="inspector-sub">{node.state ? <StateBadge state={node.state} /> : "Source"} · {frame}</div>
         </div>
         <button className="icon-btn" onClick={onClose} aria-label="Close"><X size={15} /></button>

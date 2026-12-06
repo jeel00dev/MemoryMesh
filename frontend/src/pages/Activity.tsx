@@ -6,7 +6,7 @@ import { api, type Decision, type Message } from "../api";
 import { ACTION, attr, ctx, dayOf, dayStart, ms, num, short, stated, summary, timeOf, when, type Tone } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { SourceIcon } from "../ui/brand";
-import { Badge, Button, Empty, Tip } from "../ui/kit";
+import { Badge, Button, Empty, FullText, Tip } from "../ui/kit";
 
 const PAGE = 120;
 const FILTERS: { id: string; label: string; actions: string[] | null }[] = [
@@ -134,7 +134,7 @@ function Row({ d, name, open, onToggle }: { d: Decision; name?: string; open: bo
         </span>
         <span className="activity-badge"><Badge tone={a.tone}>{a.label}</Badge></span>
         <span className="activity-what truncate">
-          {d.value !== undefined && <span className={`val sm${d.action === "reject" ? " struck" : ""}`}>{stated(d.value, d.fact?.member)}</span>}
+          {d.value !== undefined && <span className={`val sm${d.action === "reject" ? " struck" : ""}`} title={stated(d.value, d.fact?.member)}>{stated(d.value, d.fact?.member)}</span>}
           <span className="muted">{summary(d.reason)}</span>
         </span>
         {open ? <ChevronDown size={15} color="var(--text-3)" /> : <ChevronRight size={15} color="var(--text-3)" />}
@@ -143,7 +143,7 @@ function Row({ d, name, open, onToggle }: { d: Decision; name?: string; open: bo
         <div className="activity-more">
           <p>{d.reason}</p>
           {d.effects.length > 0 && <ul className="effects">{d.effects.map((fx, i) => <li key={i}>{fx}</li>)}</ul>}
-          {d.text && <div className="quote-block">“{d.text}”</div>}
+          {d.text && <FullText text={d.text} />}
           <div className="row" style={{ marginTop: 10 }}>
             <span className="faint small mono">{d.rule} · {d.observation} · {d.source ?? ""}</span>
             <div className="grow" />

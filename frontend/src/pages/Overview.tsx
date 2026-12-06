@@ -6,7 +6,7 @@
 //   5. Two equal cards: where knowledge comes from, what it is about.
 // Colour carries meaning only where something needs a person (amber, red); everything else stays neutral.
 import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, Flag, GitCommitVertical, Hourglass, TriangleAlert } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type ActivityDay, type Catalog, type Decision, type FactRef, type MemoryGraph } from "../api";
 import { ACTION, attr, compact, ctx, ms, num, short, stated, typeLabel, typeRank, value, when, type Tone } from "../lib/format";
 import { useMesh } from "../lib/mesh";
@@ -14,11 +14,12 @@ import { kindLabel, SourceIcon } from "../ui/brand";
 import { Empty, pressable, Tip } from "../ui/kit";
 
 /* ---------------------------------------------------------------- series */
-// Every decision falls in one of three groups, each drawn in a validated colour.
+// Every decision falls in one of three groups: green for what changed, purple for what was confirmed, orange for what
+// was set aside.
 export const SERIES = [
   { id: "changed", label: "Changed", actions: ["record", "replace", "modify"], color: "var(--mark)" },
   { id: "kept", label: "Confirmed", actions: ["corroborate", "coexist"], color: "var(--mark-2)" },
-  { id: "held", label: "Rejected or paused", actions: ["reject", "defer"], color: "var(--mark-neutral)" },
+  { id: "held", label: "Rejected or paused", actions: ["reject", "defer"], color: "var(--mark-3)" },
 ] as const;
 const sumOf = (d: ActivityDay, actions: readonly string[]) => actions.reduce((n, a) => n + (d.decisions[a] ?? 0), 0);
 
@@ -130,43 +131,50 @@ function Tiles({ catalog, series, attention, graph }: { catalog: Catalog; series
   const types = new Set(catalog.subjects.map((s) => s.type)).size;
   return (
     <section className="tiles" aria-label="Summary">
-      <Tile label="Evidence" value={catalog.counts.observations} points={series.map((d) => d.day.evidence)}
+      <Tile label="Evidence" hue="--purple" value={catalog.counts.observations} points={series.map((d) => d.day.evidence)}
             note={`${num(catalog.counts.claims)} claims from ${graph?.sources.length ?? catalog.sources.length} sources`} />
-      <Tile label="Facts" value={facts.length} points={series.map((d) => d.day.decisions.record ?? 0)}
+      <Tile label="Facts" hue="--green" value={facts.length} points={series.map((d) => d.day.decisions.record ?? 0)}
             note={`${num(catalog.subjects.length)} subjects${types > 1 ? ` of ${types} kinds` : ""} · ${num(derived)} by rules`} />
-      <Tile label="Changes" value={changes} points={series.map((d) => sumOf(d.day, SERIES[0].actions))}
+      <Tile label="Changes" hue="--orange" value={changes} points={series.map((d) => sumOf(d.day, SERIES[0].actions))}
             note={`${num(corrections)} correction${corrections === 1 ? "" : "s"} · ${num(total(SERIES[1].actions))} confirmations`} />
-      <Tile label="Needs attention" value={attention.length} tone={attention.length ? "warn" : undefined}
+      <Tile label="Needs attention" hue="--yellow" value={attention.length} tone={attention.length ? "warn" : undefined}
             points={series.map((d) => d.day.decisions.defer ?? 0)} note={kinds.join(" · ") || "Nothing waiting"} />
     </section>
   );
 }
 
-function Tile({ label, value: v, note, points, tone }: { label: string; value: number; note: string; points: number[]; tone?: Tone }) {
+/** One of the five colours per tile: its sparkline, a soft light in its corner and the glow it casts below. */
+function Tile({ label, value: v, note, points, tone, hue }: { label: string; value: number; note: string; points: number[]; tone?: Tone; hue: string }) {
   return (
-    <div className="card tile">
+    <div className="card tile" style={{ "--hue": `var(${hue})` } as CSSProperties}>
       <div className="tile-label">{tone && <span className={`dot ${tone}`} />}{label}</div>
       <div className="tile-row">
         <div className="tile-value num">{num(v)}</div>
-        <Spark points={points} tone={tone} />
+        <Spark points={points} color={`var(${hue})`} />
       </div>
       <div className="tile-note truncate">{note}</div>
     </div>
   );
 }
 
-/** A day-by-day trace, as wide as the tile allows: the shape only, no axes. */
-function Spark({ points, tone }: { points: number[]; tone?: Tone }) {
+/** A day-by-day trace, as wide as the tile allows: the shape only, no axes, over a fill that fades to nothing. */
+function Spark({ points, color }: { points: number[]; color: string }) {
+  const id = useId();
   const W = 104, H = 34;
   if (points.length < 2 || points.every((p) => p === 0)) return <svg className="spark" width={W} height={H} aria-hidden="true" />;
   const max = Math.max(...points);
   const x = (i: number) => 2 + (i / (points.length - 1)) * (W - 4);
   const y = (p: number) => H - 3 - (p / max) * (H - 8);
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p).toFixed(1)}`).join(" ");
-  const color = tone === "warn" ? "var(--warn)" : "var(--mark)";
   return (
     <svg className="spark" width={W} height={H} aria-hidden="true">
-      <path d={`${line} L${x(points.length - 1)},${H} L${x(0)},${H} Z`} fill={color} opacity={0.1} />
+      <defs>
+        <linearGradient id={`${id}-fill`} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" style={{ stopColor: color, stopOpacity: 0.34 }} />
+          <stop offset="1" style={{ stopColor: color, stopOpacity: 0 }} />
+        </linearGradient>
+      </defs>
+      <path d={`${line} L${x(points.length - 1)},${H} L${x(0)},${H} Z`} fill={`url(#${id}-fill)`} />
       <path d={line} fill="none" stroke={color} strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
       <circle cx={x(points.length - 1)} cy={y(points[points.length - 1])} r={2.5} fill={color} />
     </svg>
@@ -204,10 +212,11 @@ function daysIn(month: string): string[] {
 }
 const active = (d: ActivityDay) => d.evidence > 0 || Object.keys(d.decisions).length > 0;
 
-/* A series of the month chart. Colours follow the series, never its rank: a source keeps its slot in every month. */
+/* A series of the month chart. Colours follow the series, never its rank: a source keeps its slot in every month.
+   The five colours go in a fixed order (green, yellow, red, purple, orange) that keeps red apart from orange and green. */
 type Dim = "sources" | "outcome" | "kinds";
 type Series = { id: string; label: string; color: string; of: (d: ActivityDay) => number; parts?: (d: ActivityDay) => [string, number][] };
-const CAT = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5", "--cat-6", "--cat-7", "--cat-8"];
+const CAT = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5"];
 const DIMS: { id: Dim; label: string; unit: string }[] = [
   { id: "sources", label: "Sources", unit: "pieces of evidence" },
   { id: "outcome", label: "Outcome", unit: "decisions" },
@@ -226,8 +235,8 @@ function seriesFor(dim: Dim, days: ActivityDay[], sources: { id: string; name: s
   for (const d of days) for (const [k, n] of Object.entries(d[field] ?? {})) totals.set(k, (totals.get(k) ?? 0) + n);
   const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
   const label = (k: string) => (dim === "sources" ? sources.find((s) => s.id === k)?.name ?? k : typeLabel(k));
-  // eight hues at most; a ninth series and beyond share grey (named when it is one)
-  const named = ranked.slice(0, 8), rest = ranked.slice(8);
+  // the five colours in their fixed order; a sixth series and beyond share grey (named when it is one)
+  const named = ranked.slice(0, CAT.length), rest = ranked.slice(CAT.length);
   const out: Series[] = named.map((k, i) => ({ id: k, label: label(k), color: `var(${CAT[i]})`, of: (d: ActivityDay) => d[field]?.[k] ?? 0 }));
   if (rest.length) {
     out.push({

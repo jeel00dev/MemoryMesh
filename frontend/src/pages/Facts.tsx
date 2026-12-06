@@ -18,7 +18,7 @@ import {
 } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { kindLabel, SourceIcon } from "../ui/brand";
-import { Badge, Button, Empty, Tip, useToast } from "../ui/kit";
+import { Badge, Button, Empty, FullText, Tip, useToast } from "../ui/kit";
 import { attentionOf, Loading } from "./Overview";
 
 const refOf = (entity: string, f: { attribute: string; context: Record<string, string>; member?: string }): FactRef =>
@@ -128,7 +128,7 @@ function Navigator({ catalog, selected, initial, attention, onSelect }: {
     return (
       <button key={factId(ref)} ref={on ? current : undefined} className="fact-item" aria-current={on ? "true" : undefined} onClick={() => onSelect(ref)}>
         {f.derived && <CornerDownRight size={13} className="fact-derived" />}
-        <span className="truncate">{label}</span>
+        <span className="truncate" title={label}>{label}</span>
         {Object.keys(f.context).length > 0 && <span className="fact-ctx truncate">{ctx(f.context)}</span>}
         <span className={`value${f.status === "disputed" ? " bad" : f.status === "unknown" ? " none" : ""}${f.derived && f.value === true ? " warn" : ""}`}>{shown}</span>
       </button>
@@ -283,9 +283,10 @@ function FactDetail({ fact }: { fact: FactRef }) {
                 <span>{typeLabel(subject?.type, false)}</span><ChevronRight size={13} />
                 <button className="crumb-link truncate" onClick={() => openGraph(fact.entity)}>{subject?.name ?? fact.entity}</button>
                 {Object.keys(fact.context).length > 0 && <span className="chip static">{ctx(fact.context)}</span>}
-                {fact.member && <span className="chip static">{fact.member}</span>}
               </div>
-              <h2 className="title">{attr(fact.attribute)}</h2>
+              {/* a member of a many-valued fact is what the fact is about: its whole name is the title */}
+              {fact.member ? <><div className="title-kicker">{attr(fact.attribute)}</div><h2 className="title">{fact.member}</h2></>
+                           : <h2 className="title">{attr(fact.attribute)}</h2>}
             </div>
             <div className="row">
               <Tip content="Copy as an API call"><Button icon variant="ghost" onClick={copyCall} aria-label="Copy as an API call"><Code2 size={16} /></Button></Tip>
@@ -538,7 +539,7 @@ function StepItem({ step, later, many }: { step: Step; later: boolean; many: boo
             )}
           </div>
         )}
-        {quote && <div className="quote-block">“{quote}”</div>}
+        {quote && <FullText text={quote} />}
         <button className="hx-why" onClick={() => setOpen(!open)} aria-expanded={open}>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{summary(d.reason)}
         </button>
@@ -597,7 +598,7 @@ function EvidenceList({ evidence, k, picked }: { evidence: Exhibit[]; k: number;
             </button>
             {expanded && (
               <div className="evidence-more">
-                {e.text && <div className="quote-block">“{e.text}”</div>}
+                {e.text && <FullText text={e.text} />}
                 <dl className="facts-dl">
                   {e.true_from && <><dt>{e.kind === "planned" ? "Planned for" : "True from"}</dt><dd>{when(e.true_from)}{e.exact === false ? " (first seen)" : ""}</dd></>}
                   <dt>Arrived</dt><dd>{when(e.recorded_at)}{later ? " · after the selected moment" : ""}</dd>

@@ -36,30 +36,33 @@ export const NODE_W = 200, HEAD = 22, LINE = 14, NODE_H = HEAD + 8 + 2 * LINE + 
 export const FRAME_PAD = 24, FRAME_HEAD = 48, FRAME_GAP = 110, BASE_ROWS = 14;
 const DETAIL = 0.34; // below this zoom nodes are drawn as tiles, without text
 
-/* ----------------------------------------------------------------- colours */
+/* ----------------------------------------------------------------- colours: kinds and links, from the five families */
 export const TYPE_VAR: Record<string, string> = {
-  team: "--t-yellow", person: "--t-gray", service: "--t-blue", api: "--t-teal", datastore: "--t-green", topic: "--t-lime",
-  library: "--t-violet", advisory: "--t-red", image: "--t-purple", cluster: "--t-orange", region: "--t-orange", flag: "--t-pink",
-  alert: "--t-amber", incident: "--t-red", campaign: "--t-orange", op: "--t-blue", bug: "--t-red", issue: "--t-violet",
-  patch: "--t-green", build: "--t-amber", environment: "--t-teal", repository: "--t-gray", server: "--t-blue",
+  team: "--yellow", person: "--gray-1", service: "--purple", api: "--green-2", datastore: "--green", topic: "--yellow-2",
+  library: "--purple-2", advisory: "--red", image: "--purple", cluster: "--orange", region: "--orange", flag: "--red-2",
+  alert: "--orange-2", incident: "--red", campaign: "--orange", op: "--purple", bug: "--red", issue: "--purple-2",
+  patch: "--green", build: "--orange-2", environment: "--green-2", repository: "--gray-1", server: "--purple",
 };
 export const REL_VAR: Record<string, string> = {
-  ownership: "--t-gray", dependency: "--t-blue", provides: "--t-teal", data: "--t-green", supply: "--t-violet", runtime: "--t-orange",
-  security: "--t-red", incident: "--t-amber", gates: "--t-pink", watches: "--t-amber", checked: "--t-slate", finding: "--t-red",
-  duplicate: "--t-violet", filed: "--t-blue", fixes: "--t-green", link: "--t-gray",
+  ownership: "--gray-1", dependency: "--purple", provides: "--green-2", data: "--green", supply: "--purple-2", runtime: "--orange",
+  security: "--red", incident: "--orange-2", gates: "--red-2", watches: "--orange-2", checked: "--gray-2", finding: "--red",
+  duplicate: "--purple-2", filed: "--purple", fixes: "--green", link: "--gray-1",
 };
 const REL_LABEL: Record<string, string> = {
   ownership: "Ownership", dependency: "Calls", provides: "Provides", data: "Data", supply: "Libraries", runtime: "Runs on",
   security: "Vulnerable", incident: "Incidents", gates: "Flags", watches: "Alerts", checked: "Checked by", finding: "Findings",
   duplicate: "Duplicates", filed: "Filed as", fixes: "Fixes", link: "Links",
 };
+/** The five colours (yellow, red, orange, purple, green), two steps each, and three greys: all the map may use. */
+export const FAMILY = ["--green", "--green-2", "--yellow", "--yellow-2", "--orange", "--orange-2", "--red", "--red-2", "--purple",
+                       "--purple-2", "--gray-1", "--gray-2", "--gray-3"];
 export type Palette = Record<string, string>;
 export function readPalette(): Palette {
   const css = getComputedStyle(document.documentElement);
   const v = (name: string) => css.getPropertyValue(name).trim();
   const names = ["--board", "--board-dot", "--node-body", "--node-head", "--line", "--line-strong", "--text", "--text-2", "--text-3",
-                 "--glow", "--warn", "--bad", "--frame-fill", "--frame-line", "--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5",
-                 "--cat-6", "--cat-7", "--cat-8", "--cat-other", ...new Set([...Object.values(TYPE_VAR), ...Object.values(REL_VAR)])];
+                 "--glow", "--warn", "--bad", "--frame-fill", "--frame-line", ...FAMILY, "--cat-1", "--cat-2", "--cat-3", "--cat-4",
+                 "--cat-5", "--cat-other", ...new Set([...Object.values(TYPE_VAR), ...Object.values(REL_VAR)])];
   return Object.fromEntries(names.map((n) => [n, v(n)]));
 }
 
@@ -288,7 +291,7 @@ function draw(canvas: HTMLCanvasElement, L: Layout, v: View, P: Palette, focusId
     if (Math.max(x1, x2) < vx0 - m || Math.min(x1, x2) > vx1 + m || Math.max(y1, y2) < vy0 - m || Math.min(y1, y2) > vy1 + m) continue;
     if (focusId && (r.from === focusId || r.to === focusId)) { lit.push(r); continue; }
     const far = Math.abs(x2 - x1) + Math.abs(y2 - y1) > 1400;
-    const key = `${r.color ?? REL_VAR[r.relation] ?? "--t-gray"}${far ? "|far" : ""}`;
+    const key = `${r.color ?? REL_VAR[r.relation] ?? "--gray-1"}${far ? "|far" : ""}`;
     let p = groups.get(key);
     if (!p) { p = new Path2D(); groups.set(key, p); }
     curve(p, r);
@@ -306,7 +309,7 @@ function draw(canvas: HTMLCanvasElement, L: Layout, v: View, P: Palette, focusId
   for (const r of lit) {
     c.beginPath();
     curve(c, r);
-    c.strokeStyle = P[r.color ?? REL_VAR[r.relation] ?? "--t-gray"];
+    c.strokeStyle = P[r.color ?? REL_VAR[r.relation] ?? "--gray-1"];
     c.lineWidth = 2.2 * px;
     c.stroke();
   }
@@ -318,7 +321,7 @@ function draw(canvas: HTMLCanvasElement, L: Layout, v: View, P: Palette, focusId
     const dim = !!focus && !focus.has(n.id);
     const alpha = dim ? 0.2 : 1;
     c.globalAlpha = alpha;
-    const kind = P[n.color ?? TYPE_VAR[n.type] ?? "--t-gray"];
+    const kind = P[n.color ?? TYPE_VAR[n.type] ?? "--gray-1"];
     roundRect(c, n.x, n.y, n.w, n.h, 9);
     if (!detail) {
       c.fillStyle = P["--node-head"];
@@ -684,7 +687,7 @@ export function MapBoard({ catalog, graph, flagged, toolbar, onOpenFacts, onOpen
     const count = new Map<string, number>();
     for (const r of L.rels) count.set(r.relation, (count.get(r.relation) ?? 0) + 1);
     return [...count.entries()].sort((a, b) => b[1] - a[1])
-      .map(([k, n]) => ({ id: k, label: REL_LABEL[k] ?? k, color: REL_VAR[k] ?? "--t-gray", count: n }));
+      .map(([k, n]) => ({ id: k, label: REL_LABEL[k] ?? k, color: REL_VAR[k] ?? "--gray-1", count: n }));
   }, [L]);
   const toggle = (k: string) => setHidden((h) => { const n = new Set(h); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   return (
@@ -725,7 +728,7 @@ function MapSearch({ layout, noun, hidden, onPick }: { layout: Layout; noun: str
         <div className="map-results">
           {hits.map((n) => (
             <button key={n.id} className="menu-item" onClick={() => { onPick(n.id); setOpen(false); }}>
-              <span className="map-dot" style={{ background: `var(${n.color ?? TYPE_VAR[n.type] ?? "--t-gray"})` }} />
+              <span className="map-dot" style={{ background: `var(${n.color ?? TYPE_VAR[n.type] ?? "--gray-1"})` }} />
               <span className="truncate">{n.name}</span><span className="picker-type">{n.label ?? typeLabel(n.type, false)}</span>
             </button>
           ))}
@@ -766,7 +769,7 @@ function MapInspector({ node, catalog, layout, onClose, onFocus, onOpenFacts, on
     <aside className="inspector map-inspector">
       <div className="inspector-head">
         <div className="grow" style={{ minWidth: 0 }}>
-          <div className="inspector-title truncate">{node.name}</div>
+          <div className="inspector-title">{node.name}</div>
           <div className="inspector-sub">{typeLabel(node.type, false)} · {layout.frames.find((f) => f.id === node.frame)?.title}</div>
         </div>
         <button className="icon-btn" onClick={onClose} aria-label="Close"><X size={15} /></button>

@@ -245,7 +245,7 @@ How to read this table:
 | 0.3 | Core engine, bitemporal store, decisions, derived conclusions, scenarios, CLI | Done |
 | 0.4 | Free-text extraction with a local 4B model on the CPU, deterministic guards, date resolution, entity matching, extraction cache, measured evaluation with a held-out set | Done |
 | 0.5 | Incremental write path: checkpoints, evidence links, range-limited beliefs and derived conclusions, differential test against full recomputation. Research: [efficiency review](research/efficiency-review.md), [vector matching check](research/vector-matching.md) | Done |
-| **0.6** | REST API with live events, MCP server, web UI (overview, facts with a history timeline and a two-lane time chart with replay, a memory map of every subject and link, provenance boards and per-subject lineage, activity log, connection snippets); relations between subjects; three demos: fleet operations (tutorial), a real PyTorch bug hunt (4,715 claims), and a year of llama.cpp development from its git history (1,081 claims, 1,103 memories on the map) | **Done** |
+| **0.6** | REST API with live events, MCP server, web UI (overview, facts with a history timeline and a two-lane time chart with replay, a memory map of every subject and link, provenance boards and per-subject lineage, activity log, connection snippets); relations between subjects; three demos: fleet operations (tutorial), a real PyTorch bug hunt (4,715 claims), and a year of llama.cpp development from its git history (1,076 claims, 1,098 memories on the map) | **Done** |
 | 0.7 | Baselines (naive retrieval, newest-wins, full context), accuracy, cost and latency at scale | Next |
 | 1.0 | Hackathon submission | Planned |
 

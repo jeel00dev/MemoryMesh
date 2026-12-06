@@ -482,7 +482,7 @@ class MeshService:
                 "context": parse_scope_key(c["scope_key"]), **({"member": c["member"]} if c["member"] else {}),
                 "state": state, "value": c["value"], "source": c["source_id"], "observation": c["observation_id"],
                 "recorded_at": c["recorded_at"], "valid_from": c["valid_from"], "reason": c["status_reason"],
-                "text": text if len(text) <= 240 else text[:239] + "…",
+                "text": text,
                 **({"corrected_to": corrected_to} if corrected_to and corrected_to != fid(k) else {}),
             })
         observed = self.store.observations_per_source(tenant)
