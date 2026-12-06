@@ -1,6 +1,6 @@
 import { Activity, BookText, Check, ChevronsUpDown, Cpu, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, RotateCcw, Search, Sun, Unplug } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { api } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
 import { RememberDialog } from "./components/RememberDialog";
@@ -11,7 +11,7 @@ import { FactsPage } from "./pages/Facts";
 import { GraphPage } from "./pages/Graph";
 import { OverviewPage } from "./pages/Overview";
 import { Mark } from "./ui/brand";
-import { Button, Kbd, MOD, Tip, useToast } from "./ui/kit";
+import { Button, Kbd, Tip, useToast } from "./ui/kit";
 
 const NAV: { page: Page; label: string; icon: typeof LayoutGrid }[] = [
   { page: "overview", label: "Overview", icon: LayoutGrid },
@@ -49,8 +49,8 @@ export function App() {
         <header className="header">
           <h1>{title}</h1>
           <div className="grow" />
-          <button className="search-btn" onClick={() => setPalette(true)}>
-            <Search size={15} /> <span>Search</span> <Kbd>{MOD} K</Kbd>
+          <button className="search-btn" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
+            <Search size={15} /> <span>Search</span>
           </button>
           <Tip content={<span>Add evidence <Kbd>N</Kbd></span>}>
             <Button variant="primary" onClick={() => setRemember(true)}><Plus size={16} /> Remember</Button>
@@ -86,6 +86,22 @@ function Rail() {
     // A pointer click lets the rail fold away; keyboard activation (detail 0) keeps focus for the next key.
     if (e.detail > 0) { e.currentTarget.blur(); setResting(true); }
   };
+  const navBox = useRef<HTMLDivElement>(null);
+  const [navPill, setNavPill] = useState<{ y: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = navBox.current;
+    if (!el) return;
+    const place = () => {
+      const on = el.querySelector<HTMLElement>(':scope > [aria-current="page"]');
+      setNavPill(on ? { y: on.offsetTop, h: on.offsetHeight } : null);
+    };
+    place();
+    const watch = new MutationObserver(place);
+    watch.observe(el, { subtree: true, attributes: true, attributeFilter: ["aria-current"] });
+    const size = new ResizeObserver(place);
+    size.observe(el);
+    return () => { watch.disconnect(); size.disconnect(); };
+  }, []);
   return (
     <nav className={`rail${menus ? " held" : ""}${resting ? " resting" : ""}`} aria-label="Main" onPointerLeave={() => setResting(false)}>
       <div className="rail-inner">
@@ -95,13 +111,17 @@ function Rail() {
         </div>
         <MemorySwitcher onOpenChange={hold} />
         <div className="rail-sep" />
-        {NAV.map(({ page, label, icon: Icon }) => (
-          <button key={page} className="rail-item" aria-current={route.page === page ? "page" : undefined} onClick={(e) => pick(page, e)} aria-label={label}>
-            <Icon size={19} strokeWidth={1.6} />
-            <span className="rail-label">{label}</span>
-            {counts[page] !== undefined && <span className="rail-count">{counts[page]?.toLocaleString("en-US")}</span>}
-          </button>
-        ))}
+        {/* the page shown is carried by a raised glass pill that slides between the pages on a spring */}
+        <div ref={navBox} className="rail-nav">
+          {navPill && <span className="rail-pill" aria-hidden="true" style={{ transform: `translateY(${navPill.y}px)`, height: navPill.h }} />}
+          {NAV.map(({ page, label, icon: Icon }) => (
+            <button key={page} className="rail-item" aria-current={route.page === page ? "page" : undefined} onClick={(e) => pick(page, e)} aria-label={label}>
+              <Icon size={19} strokeWidth={1.6} />
+              <span className="rail-label">{label}</span>
+              {counts[page] !== undefined && <span className="rail-count">{counts[page]?.toLocaleString("en-US")}</span>}
+            </button>
+          ))}
+        </div>
         <div className="grow" />
         <a className="rail-item" href="/docs" target="_blank" rel="noreferrer" aria-label="API reference">
           <BookText size={19} strokeWidth={1.6} />

@@ -63,7 +63,7 @@ h1, h2, h3, p { margin: 0; }
   transition: border-color var(--fast), color var(--fast);
 }
 .search-btn:hover { border-color: var(--line-strong); color: var(--text-2); }
-.search-btn .kbd { margin-left: auto; }
+.search-btn { min-width: 180px; }
 
 /* ------------------------------------------------------------------- rail */
 .rail { position: relative; z-index: 30; }
@@ -87,6 +87,16 @@ h1, h2, h3, p { margin: 0; }
 .rail-item svg { flex: none; }
 .rail-item:hover { background: var(--hover); color: var(--text); text-decoration: none; }
 .rail-item[aria-current="page"] { background: var(--active); color: var(--text); }
+/* the pages: the one shown rides a raised glass pill that slides on a spring; its icon takes the accent */
+.rail-nav { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 2px; flex: none; }
+.rail-pill {
+  position: absolute; z-index: -1; top: 0; left: 0; right: 0; border-radius: 12px; pointer-events: none;
+  background: var(--glass-tint), var(--raised); box-shadow: var(--glass-specular), 0 6px 16px -6px rgba(0, 0, 0, 0.55);
+  transition: transform var(--t-bouncy) var(--spring-bouncy), height var(--t-snappy) var(--spring-snappy);
+}
+.rail-nav > .rail-item[aria-current="page"] { background: transparent; }
+.rail-nav > .rail-item[aria-current="page"] svg { color: var(--accent-text); }
+.rail-nav > .rail-item[aria-current="page"]:hover { background: transparent; }
 .rail-label, .rail-count { opacity: 0; transition: opacity 100ms; }
 .rail:is(:hover, :has(:focus-visible), .held):not(.resting) :is(.rail-label, .rail-count) {
   opacity: 1; transition-delay: 170ms;
