@@ -70,9 +70,10 @@
   /* categories (sources, kinds) in a fixed order: green, yellow, red, purple, orange; a sixth folds into grey.
      Validated on #1b1b1d: every step in the lightness band, CVD ΔE >= 8.3, normal vision ΔE >= 18.9 */
   --cat-1: #10883a; --cat-2: #c29309; --cat-3: #e24a52; --cat-4: #a587f5; --cat-5: #e87b2f; --cat-other: #6b6b6b;
-  /* one green ramp for counts per day (the year grid): brighter is more. Measured on the card (#262629): an empty
-     day stands 7 apart (OKLab ΔE ×100) as a quiet neutral, and each step 14 to 18 apart from the one before it */
-  --heat-0: #38383e; --heat-1: #1f6f40; --heat-2: #28a74f; --heat-3: #4fd577; --heat-4: #a9f0c0;
+  /* counts per day (the year grid): shades of the accent's own hue (OKLCH h 149.6), lightness evenly spaced from
+     0.42 to 0.71 and chroma rising with it, so the dark steps lean grey like the card and the brightest stays under
+     the accent. On the card: an empty day 7 apart as a quiet neutral (OKLab ΔE x100), each step about 10 apart */
+  --heat-0: #38383e; --heat-1: #2c5836; --heat-2: #347845; --heat-3: #3b9955; --heat-4: #46bb67;
 
   /* node graph: neutral headers, a small coloured dot per kind (like file-type icons) */
   --node-body: #232326;
@@ -198,7 +199,7 @@
   --belief-dispute: rgba(220, 38, 38, 0.12);
   /* validated on #ffffff: CVD ΔE >= 9.9; the yellow sits at 2.9:1, so every series is named in the legend with its total */
   --cat-1: #15803d; --cat-2: #ca8a04; --cat-3: #dc2626; --cat-4: #7c3aed; --cat-5: #ea580c; --cat-other: #a3a3a3;
-  --heat-0: #ebedf0; --heat-1: #9be9a8; --heat-2: #40c463; --heat-3: #30a14e; --heat-4: #216e39;
+  --heat-0: #ebedf0; --heat-1: #b6e3be; --heat-2: #7bc78b; --heat-3: #47a45f; --heat-4: #2b7d42;
   --node-body: #ffffff;
   --node-head: #f5f5f5;
   --node-source: #ca8a04;
