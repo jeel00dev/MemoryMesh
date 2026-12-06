@@ -45,6 +45,10 @@ const KINDS: Record<string, { icon: typeof Rocket; label: string }> = {
   local_build: { icon: HardDrive, label: "Local build" },
 };
 
+/** Engine text names source kinds by id ("from release_notes"): say them as words ("from release notes"). */
+export const prettyKinds = (text: string) =>
+  text.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (k) => (KINDS[k] ? KINDS[k].label.toLowerCase() : k));
+
 export const kindLabel = (kind: string | null | undefined) =>
   (kind && KINDS[kind]?.label) || (kind ? kind.replace(/_/g, " ") : "Source");
 

@@ -285,7 +285,7 @@ button.chip:hover { border-color: var(--line-strong); }
 .chip.bad { color: var(--bad); }
 .chip.static { cursor: default; }
 .chip-ctx { color: var(--text-3); font-size: 11.5px; font-weight: 500; }
-.quote-block { margin-top: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--well); color: var(--text-2); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.quote-block { margin-top: 8px; padding: 9px 12px; border: 1px solid var(--inset-line); border-radius: 10px; background: var(--inset-bg); color: var(--text-2); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
 .full-text-body { white-space: pre-wrap; overflow: hidden; }
 /* a long text folds to a few lines with a soft fade at the fold, and eases open to its full height */
 @supports (height: calc-size(auto, size)) {
@@ -573,17 +573,36 @@ button.chip:hover { border-color: var(--line-strong); }
 .tab[aria-selected="true"] .count { background: var(--accent-soft-2); color: var(--accent-text); }
 
 /* History: a connected vertical timeline (one rail, a node per decision), days as headings, newest first. */
-.history { padding: 2px 16px 12px; }
-.history-date { position: sticky; top: 60px; z-index: 1; padding: 12px 0 6px 38px; background: var(--card); color: var(--text-3); font-size: 12px; font-weight: 600; }
+/* History: a connected timeline on the card's own surface. A day is a small chip with a hairline, on the bare card;
+   only while it is pinned under the header (a scroll-state query) does it get a frosted glass bar, inset from the
+   card's edges, so nothing ever reads as a band. */
+.history { padding: 4px 18px 14px; }
+.history-date { position: sticky; top: 60px; z-index: 2; container-type: scroll-state; margin: 0 -8px; }
+.history-date-bar {
+  display: flex; align-items: center; gap: 10px; padding: 14px 8px 8px; border-radius: 12px;
+  transition: background var(--med), box-shadow var(--med), padding var(--med);
+}
+@container scroll-state(stuck: top) {
+  .history-date-bar {
+    padding: 8px 8px; background: var(--glass-tint), color-mix(in srgb, var(--raised) 80%, transparent);
+    -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-specular), 0 10px 22px -12px rgba(0, 0, 0, 0.6);
+  }
+}
+.history-date-bar > span {
+  flex: none; padding: 3px 10px; border: 1px solid var(--inset-line); border-radius: var(--r-pill); background: var(--control-light), var(--inset-bg);
+  color: var(--text-2); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.history-date-bar::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
 .hx { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; padding: 6px 0 14px; }
 .hx::before { content: ""; position: absolute; left: 12.5px; top: 32px; bottom: -6px; width: 1px; background: var(--line-strong); }
 .history-day:last-child .hx:last-child::before { display: none; }
-.hx-node { position: relative; z-index: 1; display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--card); color: var(--text-3); }
+.hx-node { position: relative; z-index: 1; display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line-strong); border-radius: 50%;
+           background: var(--control-light), var(--raised); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); color: var(--text-3); }
 .hx-node.accent { color: var(--glow); }
 .hx-node.ok { color: var(--ok); }
 .hx-node.warn { color: var(--warn); }
 .hx-node.bad { color: var(--bad); }
-.hx.major .hx-node { border-color: color-mix(in srgb, var(--glow) 60%, var(--line-strong)); background: color-mix(in srgb, var(--glow) 10%, var(--card)); }
+.hx.major .hx-node { border-color: color-mix(in srgb, var(--glow) 55%, var(--line-strong)); background: color-mix(in srgb, var(--glow) 12%, var(--raised)); }
 .hx.folded .hx-node { border-style: dashed; }
 .hx.later { opacity: 0.42; }
 .hx-body { min-width: 0; }
@@ -595,16 +614,35 @@ button.chip:hover { border-color: var(--line-strong); }
 .arrow { flex: none; margin: 0 0 0 6px; color: var(--text-3); vertical-align: -2px; }
 .chip-arrow { flex: none; margin-left: -2px; color: var(--text-2); }
 .hx-time { flex: none; color: var(--text-3); font-size: 12px; }
-.hx-source { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; color: var(--text-2); font-size: 12.5px; }
+.hx-source { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 3px; color: var(--text-2); font-size: 12.5px; }
+.hx-source-name { color: var(--text-2); font-weight: 550; }
+/* what became of the claim: a small badge with a dot in its tone */
+.hx-status { display: inline-flex; align-items: center; gap: 5px; height: 19px; margin-left: 2px; padding: 0 8px; border-radius: var(--r-pill);
+             background: var(--inset-bg); box-shadow: inset 0 0 0 1px var(--inset-line); color: var(--text-2); font-size: 11.5px; font-weight: 550; }
+.hx-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.hx-status.accent, .hx-status.ok { color: var(--accent-text); }
+.hx-status.warn { color: var(--warn); }
+.hx-status.bad { color: var(--bad); }
+.hx-status.mute { color: var(--text-3); }
 .hx-body > .quote-block { margin-top: 8px; }
 .hx-window { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; color: var(--text-2); font-size: 12.5px; }
 .hx-late { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
            border-radius: var(--r-pill); color: var(--warn); font-size: 11.5px; font-weight: 500; }
-.hx-why { display: flex; align-items: flex-start; gap: 4px; max-width: 100%; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--text-3); font-size: 12.5px; text-align: left; }
-.hx-why:hover { color: var(--text-2); }
+.hx-why { display: flex; align-items: flex-start; gap: 6px; max-width: 100%; margin-top: 8px; padding: 2px 6px 2px 2px; border: 0; border-radius: 7px;
+          background: none; color: var(--text-3); font-size: 12.5px; text-align: left; transition: background var(--med), color var(--med); }
+.hx-why:hover { background: var(--hover); color: var(--text-2); }
 .hx-why svg { flex: none; margin-top: 2px; }
-.hx-more { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--text-2); font-size: 13px; line-height: 19px; }
-.hx-more p { margin: 0 0 6px; }
+.hx-why:focus-visible { outline-offset: 1px; }
+.hx-why-label { flex: none; color: var(--text-2); font-weight: 600; }
+.hx-why-text { min-width: 0; }
+.hx-more { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--inset-line); border-radius: 12px; background: var(--inset-bg);
+           color: var(--text-2); font-size: 13px; line-height: 20px; }
+.hx-more p { margin: 0; }
+.hx-more .effects { margin-top: 8px; }
+.hx-ids { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.hx-id { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--hover);
+         color: var(--text-2); font: 500 11.5px var(--mono); }
+.hx-id > span { color: var(--text-3); font: 500 11px var(--font); }
 .hx-fold { display: block; width: 100%; padding: 3px 0 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
 .hx-fold .hx-source { color: var(--text-3); }
 .hx-fold:hover .hx-title { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }

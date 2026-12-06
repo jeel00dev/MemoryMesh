@@ -17,7 +17,7 @@ import {
   type Tone,
 } from "../lib/format";
 import { useMesh } from "../lib/mesh";
-import { kindLabel, SourceIcon } from "../ui/brand";
+import { kindLabel, prettyKinds, SourceIcon } from "../ui/brand";
 import { Badge, Button, Empty, FullText, Reveal, Segmented, Tip, useToast } from "../ui/kit";
 import { attentionOf, Loading } from "./Overview";
 
@@ -494,7 +494,7 @@ function HistoryTimeline({ decisions, evidence, k, many = false }: { decisions: 
     <div className="history" role="list">
       {list.map(([day, items]) => (
         <section key={day} className="history-day">
-          <div className="history-date">{dayOf(day)}</div>
+          <div className="history-date"><div className="history-date-bar"><span>{dayOf(day)}</span></div></div>
           {items.map((item) => item.kind === "step"
             ? <StepItem key={item.step.d.seq} step={item.step} later={ms(item.step.d.at) > k} many={many} />
             : <GroupItem key={item.steps[0].d.seq} steps={item.steps} k={k} many={many} />)}
@@ -533,11 +533,13 @@ function StepItem({ step, later, many }: { step: Step; later: boolean; many: boo
           <span className="hx-title">{headline(step, many)}</span>
           <Tip content={when(d.at)}><span className="hx-time num">{timeOf(ms(d.at))}</span></Tip>
         </div>
+        {/* who said it, once: the source, its kind when that adds anything, its weight, and what became of it */}
         <div className="hx-source">
           <SourceIcon kind={d.source_kind} size={13} />
-          <span>{d.source ?? e?.source_name ?? ""}</span>
-          {e && <span className="faint">· {kindLabel(e.source_kind)} · weight {e.authority}</span>}
-          {e && STATUS[e.status] && <span className="faint">· {STATUS[e.status].label.toLowerCase()}</span>}
+          <span className="hx-source-name">{d.source ?? e?.source_name ?? ""}</span>
+          {e && kindLabel(e.source_kind) !== (d.source ?? e.source_name) && <span className="faint">· {kindLabel(e.source_kind)}</span>}
+          {e && <span className="faint">· weight {e.authority}</span>}
+          {e && STATUS[e.status] && <span className={`hx-status ${STATUS[e.status].tone}`}>{STATUS[e.status].label}</span>}
         </div>
         {e?.true_from && (e.true_to || ms(e.recorded_at) - ms(e.true_from) > 86400000) && (
           <div className="hx-window">
@@ -549,13 +551,17 @@ function StepItem({ step, later, many }: { step: Step; later: boolean; many: boo
         )}
         {quote && <FullText text={quote} />}
         <button className="hx-why" onClick={() => setOpen(!open)} aria-expanded={open}>
-          <ChevronRight size={13} className={`chev${open ? " open" : ""}`} />{summary(d.reason)}
+          <ChevronRight size={13} className={`chev${open ? " open" : ""}`} />
+          <span className="hx-why-label">Why</span><span className="hx-why-text">{prettyKinds(summary(d.reason))}</span>
         </button>
         <Reveal open={open}>
           <div className="hx-more">
-            <p>{d.reason}</p>
-            {d.effects.length > 0 && <ul className="effects">{d.effects.map((fx, i) => <li key={i}>{fx}</li>)}</ul>}
-            <div className="faint small mono">{d.rule} · {d.observation}</div>
+            <p>{prettyKinds(d.reason)}</p>
+            {d.effects.length > 0 && <ul className="effects">{d.effects.map((fx, i) => <li key={i}>{prettyKinds(fx)}</li>)}</ul>}
+            <div className="hx-ids">
+              <span className="hx-id"><span>Rule</span>{d.rule}</span>
+              <span className="hx-id"><span>Evidence</span>{d.observation}</span>
+            </div>
           </div>
         </Reveal>
       </div>
