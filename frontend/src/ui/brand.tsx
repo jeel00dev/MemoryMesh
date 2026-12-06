@@ -2,18 +2,32 @@ import {
   BookOpen, Bot, Boxes, CircleDot, FileCode2, FileText, FlaskConical, Gauge, GitCommitHorizontal, GitPullRequest, Hammer, HardDrive,
   MessageSquare, Microscope, NotebookPen, Package, Radar, Rocket, Shuffle, Tag, Ticket, User, UserCheck,
 } from "lucide-react";
+import { useId } from "react";
 import { Tip } from "./kit";
 
-/** The mark: an M whose legs are cut away from the V by thin diagonal gaps, light on a dark tile in both themes. */
+/** The mark: an M drawn as a small mesh. Two paths of evidence rise from their sources to two nodes and meet in one
+ *  point, the decided fact, in the warm gold of the user's editor theme; light strokes on a warm near-black tile, in
+ *  both themes. */
 export function Mark({ size = 28 }: { size?: number }) {
+  const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" className="mark">
-      <rect width="32" height="32" rx="8" fill="#262626" />
-      <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="none" stroke="#ffffff" strokeOpacity="0.1" />
-      <g transform="translate(16 16) scale(1.1) translate(-16 -16)" fill="#f0f0f0">
-        <path d="M7 23 V9 H9.6 L10.6 10.8 V23 Z M25 23 V9 H22.4 L21.4 10.8 V23 Z" />
-        <path d="M10.9 9 H14.5 L16 11.7 L17.5 9 H21.1 L16 18.3 Z" />
-      </g>
+      <defs>
+        <linearGradient id={`${id}t`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#2c2a24" />
+          <stop offset="1" stopColor="#10100e" />
+        </linearGradient>
+        <linearGradient id={`${id}g`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#f4f3ec" />
+          <stop offset="1" stopColor="#c9c8bf" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="9" fill={`url(#${id}t)`} />
+      <rect x="0.5" y="0.5" width="31" height="31" rx="8.5" fill="none" stroke="#ffffff" strokeOpacity="0.12" />
+      <path d="M8.5 23.5V10L16 18l7.5-8v13.5" fill="none" stroke={`url(#${id}g)`} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="8.5" cy="10" r="2" fill="#ecebe3" />
+      <circle cx="23.5" cy="10" r="2" fill="#ecebe3" />
+      <circle cx="16" cy="18" r="3" fill="#d8ae78" stroke="#1a1916" strokeWidth="1.4" />
     </svg>
   );
 }

@@ -62,7 +62,7 @@ export function readPalette(): Palette {
   const v = (name: string) => css.getPropertyValue(name).trim();
   const names = ["--board", "--board-dot", "--node-body", "--node-head", "--line", "--line-strong", "--text", "--text-2", "--text-3",
                  "--glow", "--warn", "--bad", "--frame-fill", "--frame-line", ...FAMILY, "--cat-1", "--cat-2", "--cat-3", "--cat-4",
-                 "--cat-5", "--cat-other", ...new Set([...Object.values(TYPE_VAR), ...Object.values(REL_VAR)])];
+                 "--cat-5", "--cat-6", "--cat-other", ...new Set([...Object.values(TYPE_VAR), ...Object.values(REL_VAR)])];
   return Object.fromEntries(names.map((n) => [n, v(n)]));
 }
 

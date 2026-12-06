@@ -131,13 +131,13 @@ function Tiles({ catalog, series, attention, graph }: { catalog: Catalog; series
   const types = new Set(catalog.subjects.map((s) => s.type)).size;
   return (
     <section className="tiles" aria-label="Summary">
-      <Tile label="Evidence" hue="--purple" value={catalog.counts.observations} points={series.map((d) => d.day.evidence)}
+      <Tile label="Evidence" hue="--cat-2" value={catalog.counts.observations} points={series.map((d) => d.day.evidence)}
             note={`${num(catalog.counts.claims)} claims from ${graph?.sources.length ?? catalog.sources.length} sources`} />
-      <Tile label="Facts" hue="--green" value={facts.length} points={series.map((d) => d.day.decisions.record ?? 0)}
+      <Tile label="Facts" hue="--cat-1" value={facts.length} points={series.map((d) => d.day.decisions.record ?? 0)}
             note={`${num(catalog.subjects.length)} subjects${types > 1 ? ` of ${types} kinds` : ""} · ${num(derived)} by rules`} />
-      <Tile label="Changes" hue="--orange" value={changes} points={series.map((d) => sumOf(d.day, SERIES[0].actions))}
+      <Tile label="Changes" hue="--cat-3" value={changes} points={series.map((d) => sumOf(d.day, SERIES[0].actions))}
             note={`${num(corrections)} correction${corrections === 1 ? "" : "s"} · ${num(total(SERIES[1].actions))} confirmations`} />
-      <Tile label="Needs attention" hue="--yellow" value={attention.length} tone={attention.length ? "warn" : undefined}
+      <Tile label="Needs attention" hue="--gold" value={attention.length} tone={attention.length ? "warn" : undefined}
             points={series.map((d) => d.day.decisions.defer ?? 0)} note={kinds.join(" · ") || "Nothing waiting"} />
     </section>
   );
@@ -214,10 +214,10 @@ function daysIn(month: string): string[] {
 const active = (d: ActivityDay) => d.evidence > 0 || Object.keys(d.decisions).length > 0;
 
 /* A series of the month chart. Colours follow the series, never its rank: a source keeps its slot in every month.
-   The five colours go in a fixed order (green, yellow, red, purple, orange) that keeps red apart from orange and green. */
+   The colours are the editor theme's, in a fixed order (green, purple, orange, brown, blue, red) that keeps neighbours apart. */
 type Dim = "sources" | "outcome" | "kinds";
 type Series = { id: string; label: string; color: string; of: (d: ActivityDay) => number; parts?: (d: ActivityDay) => [string, number][] };
-const CAT = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5"];
+const CAT = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5", "--cat-6"];
 const DIMS: { id: Dim; label: string; unit: string }[] = [
   { id: "sources", label: "Sources", unit: "pieces of evidence" },
   { id: "outcome", label: "Outcome", unit: "decisions" },
@@ -236,7 +236,7 @@ function seriesFor(dim: Dim, days: ActivityDay[], sources: { id: string; name: s
   for (const d of days) for (const [k, n] of Object.entries(d[field] ?? {})) totals.set(k, (totals.get(k) ?? 0) + n);
   const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
   const label = (k: string) => (dim === "sources" ? sources.find((s) => s.id === k)?.name ?? k : typeLabel(k));
-  // the five colours in their fixed order; a sixth series and beyond share grey (named when it is one)
+  // the theme's six colours in their fixed order; a seventh series and beyond share grey (named when it is one)
   const named = ranked.slice(0, CAT.length), rest = ranked.slice(CAT.length);
   const out: Series[] = named.map((k, i) => ({ id: k, label: label(k), color: `var(${CAT[i]})`, of: (d: ActivityDay) => d[field]?.[k] ?? 0 }));
   if (rest.length) {
