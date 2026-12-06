@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, contextParam, listen, type Catalog, type Decision, type FactRef, type Message } from "../api";
+import { api, ApiError, contextParam, listen, own, type Catalog, type Context, type Decision, type FactRef, type Message } from "../api";
 import { useToast } from "../ui/kit";
-import { attr, firstSentence, iso, ms, setLabels, setNames } from "./format";
+import { ACTION, attr, firstSentence, iso, ms, nameOf, setLabels, setNames, stated } from "./format";
 
 export type Page = "overview" | "facts" | "graph" | "activity" | "connect";
 export type Theme = "system" | "light" | "dark";
@@ -77,7 +77,15 @@ type Mesh = {
   setRemember: (open: boolean) => void;
   palette: boolean;
   setPalette: (open: boolean) => void;
+  /** What the settle dialog is open for: a fact to decide, or an open question to answer. */
+  settle: SettleTarget | null;
+  setSettle: (target: SettleTarget | null) => void;
 };
+
+export type SettleTarget =
+  | { kind: "fact"; fact: FactRef; title: string }
+  | { kind: "question"; claim: string; title: string; attribute: string; value: unknown; source: string;
+      text: string | null; question: string; context: Context; missing: string[] };
 
 const MeshContext = createContext<Mesh | null>(null);
 export const useMesh = () => useContext(MeshContext)!;
@@ -115,8 +123,11 @@ export function MeshProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useThemeState();
   const [remember, setRemember] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [settle, setSettle] = useState<SettleTarget | null>(null);
   const bump = useRef<number | undefined>(undefined);
   const memory = route.memory;
+  const routeRef = useRef(route);
+  routeRef.current = route;
 
   // URL <-> route. Page changes create history entries; moving the clocks does not.
   const navigate = useCallback((next: Route, push: boolean) => {
@@ -160,6 +171,37 @@ export function MeshProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(id);
   }, []);
 
+  // Evidence from elsewhere (an agent over MCP, a script) is announced, gathered for a moment so that one piece of
+  // evidence with several facts, or a burst, reads as one toast. What this window sent, and messages the local model
+  // read (they have their own toast), are not news; a bulk load (a demo, an import) announces itself.
+  const arriving = useRef<Decision[]>([]);
+  const gather = useRef<number | undefined>(undefined);
+  const viaInbox = useRef(new Set<string>());
+  const announce = useCallback(() => {
+    const fresh = arriving.current.filter((d) => !own.observations.has(d.observation) && !viaInbox.current.has(d.observation));
+    arriving.current = [];
+    const observations = new Set(fresh.map((d) => d.observation));
+    if (fresh.length === 0 || observations.size > 25) return;
+    const sources = [...new Set(fresh.map((d) => d.source ?? "A source"))];
+    const facts = fresh.filter((d) => d.fact);
+    const first = facts[0];
+    const tally = new Map<string, number>();
+    for (const d of fresh) tally.set(ACTION[d.action]?.label ?? d.action, (tally.get(ACTION[d.action]?.label ?? d.action) ?? 0) + 1);
+    const counted = [...tally].map(([label, n]) => `${n} ${label.toLowerCase()}`).join(" · ");
+    const open = (f: FactRef) => navigate({ ...routeRef.current, page: "facts", fact: f, t: null, k: null }, true);
+    toast({
+      tone: fresh.some((d) => d.action === "defer") ? "warn" : "info",
+      title: observations.size === 1
+        ? `${sources[0]} · ${facts.length === 1 ? `${nameOf(first.fact!.entity)} · ${attr(first.fact!.attribute)}` : `${facts.length} facts`}`
+        : `${observations.size} pieces of evidence from ${sources[0]}${sources.length > 1 ? ` and ${sources.length - 1} more` : ""}`,
+      text: facts.length === 1
+        ? `${ACTION[first.action]?.label ?? first.action}${first.value !== undefined ? ` · ${stated(first.value, first.fact!.member)}` : ""}`
+        : counted,
+      action: facts.length === 1 ? { label: "Open fact", run: () => open(first.fact!) }
+        : { label: "Activity", run: () => navigate({ ...routeRef.current, page: "activity", filter: null }, true) },
+    });
+  }, [navigate, toast]);
+
   // Live decisions: the activity feed grows, views that depend on the catalog refetch once things settle.
   useEffect(() => {
     if (!memory) return;
@@ -169,14 +211,18 @@ export function MeshProvider({ children }: { children: ReactNode }) {
         setDecisions((all) => (all.some((x) => x.seq === d.seq) ? all : [d, ...all].slice(0, 300)));
         window.clearTimeout(bump.current);
         bump.current = window.setTimeout(() => { setVersion((v) => v + 1); refresh(); }, 300);
+        arriving.current.push(d);
+        window.clearTimeout(gather.current);
+        gather.current = window.setTimeout(announce, 700);
       },
       message: (m) => {
         setInbox((all) => [m, ...all.filter((x) => x.inbox !== m.inbox)].slice(0, 30));
+        if (m.observation) viaInbox.current.add(m.observation);
         if (m.status === "done") toast({ tone: "ok", title: "Message read", text: m.note ?? undefined });
         if (m.status === "failed") toast({ tone: "bad", title: "Could not read a message", text: m.note ?? undefined });
       },
     });
-  }, [memory, refresh, toast]);
+  }, [memory, refresh, toast, announce]);
 
   const value = useMemo<Mesh>(() => ({
     route,
@@ -189,8 +235,8 @@ export function MeshProvider({ children }: { children: ReactNode }) {
     reload: loadMemories,
     setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null, subject: null, filter: null, view: null }, true),
     catalog, refresh, bump: () => { setVersion((v) => v + 1); refresh(); }, problem, model, version, decisions, inbox,
-    theme, setTheme, remember, setRemember, palette, setPalette,
-  }), [route, navigate, memories, loadMemories, catalog, refresh, problem, model, version, decisions, inbox, theme, setTheme, remember, palette]);
+    theme, setTheme, remember, setRemember, palette, setPalette, settle, setSettle,
+  }), [route, navigate, memories, loadMemories, catalog, refresh, problem, model, version, decisions, inbox, theme, setTheme, remember, palette, settle]);
 
   return <MeshContext.Provider value={value}>{children}</MeshContext.Provider>;
 }

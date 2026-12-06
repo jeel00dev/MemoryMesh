@@ -19,6 +19,9 @@ class PolicyError(ValueError):
     pass
 
 
+CURATOR = "You, from the interface: a person who checked and settles a conflict or answers a question"
+
+
 class SourceKind(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -128,6 +131,8 @@ class DomainPack(BaseModel):
 
     @model_validator(mode="after")
     def _check(self) -> DomainPack:
+        # Every domain has a curator: a person settling a conflict from the interface (a pack may set its own weight).
+        self.source_kinds.setdefault("curator", SourceKind(authority=100, description=CURATOR))
         for d in self.derivations:
             if d.premise not in self.attributes:
                 raise PolicyError(f"derivation {d.id}: unknown premise attribute {d.premise}")

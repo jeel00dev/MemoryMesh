@@ -1,10 +1,13 @@
-import { Activity, CornerDownLeft, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, Search, Sun } from "lucide-react";
+import { Activity, CornerDownLeft, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, Search, Sparkles, Sun } from "lucide-react";
 import { Dialog, VisuallyHidden } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { FactRef } from "../api";
+import { api, type Asked, type FactRef } from "../api";
 import { attr, ctx, value } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { Kbd } from "../ui/kit";
+import { AskAnswer, primaryFact } from "./AskAnswer";
+
+const QUESTION = /\?\s*$|^(what|which|why|how|when|who|whose|where|is|are|was|were|does|do|did|has|have|can|tell)\b/i;
 
 type Item = { id: string; group: string; label: ReactNode; text: string; hint?: string; icon: ReactNode; run: () => void };
 
@@ -13,9 +16,26 @@ export function CommandPalette() {
   const { palette, setPalette, catalog, go, openFact, openGraph, setRemember, setTheme } = mesh;
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const [asking, setAsking] = useState(false);
   const list = useRef<HTMLDivElement>(null);
+  const memory = mesh.route.memory;
 
-  useEffect(() => { if (palette) { setQ(""); setActive(0); } }, [palette]);
+  useEffect(() => { if (palette) { setQ(""); setActive(0); setAsked(null); setAsking(false); } }, [palette]);
+
+  // Only the latest question may answer: editing the text while one is on its way drops it.
+  const latest = useRef(0);
+  const ask = () => {
+    if (!memory || !q.trim()) return;
+    const mine = ++latest.current;
+    setAsking(true);
+    setAsked(null);
+    api.ask(memory, q.trim())
+      .then((r) => { if (latest.current === mine) setAsked(r); })
+      .catch((e: Error) => { if (latest.current === mine) setAsked({ question: q, text: e.message, understood: null }); })
+      .finally(() => { if (latest.current === mine) setAsking(false); });
+  };
+  const open = (f: FactRef) => { setPalette(false); openFact(f); };
 
   const items = useMemo<Item[]>(() => {
     const close = (f: () => void) => () => { setPalette(false); f(); };
@@ -53,19 +73,33 @@ export function CommandPalette() {
   const shown = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = items.filter((i) => words.every((w) => i.text.includes(w) || i.id.toLowerCase().includes(w)));
-    return words.length ? hits.slice(0, 40)
-      : hits.filter((i) => i.group !== "Facts" && i.group !== "Lineage graphs").concat(hits.filter((i) => i.group === "Facts").slice(0, 6));
+    if (!words.length) {
+      return hits.filter((i) => i.group !== "Facts" && i.group !== "Lineage graphs").concat(hits.filter((i) => i.group === "Facts").slice(0, 6));
+    }
+    // Anything typed can be asked: first when it reads like a question, after the matches otherwise.
+    const asking: Item = { id: "ask", group: "Ask", icon: <Sparkles size={16} />, text: "", hint: "answer",
+                           label: <>Ask <span className="muted">“{q.trim()}”</span></>, run: () => {} };
+    return QUESTION.test(q.trim()) || hits.length === 0 ? [asking, ...hits.slice(0, 40)] : [...hits.slice(0, 40), asking];
   }, [items, q]);
 
-  useEffect(() => { setActive(0); }, [q]);
+  // Typing starts over: the first match is active and an earlier answer goes. Set in the handler, never in an effect,
+  // so fast typing (or a held key) cannot chain renders.
+  const type = (text: string) => { latest.current++; setQ(text); setActive(0); setAsked(null); setAsking(false); };
   useEffect(() => {
     list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
+  const answering = asking || asked !== null;
+  const run = (item: Item | undefined) => (item?.id === "ask" ? ask() : item?.run());
   const onKey = (e: KeyboardEvent) => {
+    if (answering) {
+      const fact = primaryFact(asked);
+      if (e.key === "Enter" && fact) { e.preventDefault(); open(fact); }
+      return;
+    }
     if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(shown.length - 1, a + 1)); }
     if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(0, a - 1)); }
-    if (e.key === "Enter") { e.preventDefault(); shown[active]?.run(); }
+    if (e.key === "Enter") { e.preventDefault(); run(shown[active]); }
   };
 
   let lastGroup = "";
@@ -73,15 +107,18 @@ export function CommandPalette() {
     <Dialog.Root open={palette} onOpenChange={setPalette}>
       <Dialog.Portal>
         <Dialog.Overlay className="overlay" />
-        <Dialog.Content className="dialog palette" aria-describedby={undefined} onKeyDown={onKey}>
+        <Dialog.Content className="dialog palette" aria-describedby={undefined} onKeyDown={onKey}
+                        onEscapeKeyDown={(e) => { if (answering) { e.preventDefault(); setAsked(null); setAsking(false); } }}>
           <VisuallyHidden.Root><Dialog.Title>Search</Dialog.Title></VisuallyHidden.Root>
           <div className="palette-input">
             <Search size={17} color="var(--text-3)" />
-            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search facts, pages and actions…"
+            <input autoFocus value={q} onChange={(e) => type(e.target.value)} placeholder="Search, or ask a question…"
                    aria-label="Search" aria-controls="palette-list" aria-activedescendant={shown[active]?.id} role="combobox" aria-expanded="true" />
             <Kbd>Esc</Kbd>
           </div>
-          <div className="palette-list" id="palette-list" role="listbox" ref={list}>
+          {asking && <div className="ask-loading" role="status"><span className="ask-pulse" /> Reading your question…</div>}
+          {asked && <AskAnswer asked={asked} onOpen={open} />}
+          <div className="palette-list" id="palette-list" role="listbox" ref={list} hidden={answering}>
             {shown.length === 0 && <div className="empty small">Nothing matches “{q}”.</div>}
             {shown.map((item, index) => {
               const head = item.group !== lastGroup ? <div className="palette-group" key={`g-${item.group}`}>{item.group}</div> : null;
@@ -89,7 +126,7 @@ export function CommandPalette() {
               return [
                 head,
                 <button key={item.id} id={item.id} role="option" aria-selected={index === active} data-index={index} data-active={index === active}
-                        className="palette-item" onMouseMove={() => setActive(index)} onClick={item.run}>
+                        className={`palette-item${item.id === "ask" ? " ask-item" : ""}`} onMouseMove={() => setActive(index)} onClick={() => run(item)}>
                   {item.icon}
                   <span className="truncate">{item.label}</span>
                   {item.hint && <span className="hint">{item.hint}</span>}
@@ -99,7 +136,9 @@ export function CommandPalette() {
             })}
           </div>
           <div className="palette-foot">
-            <span><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span><span><Kbd>↵</Kbd> open</span><span><Kbd>N</Kbd> remember</span>
+            {answering
+              ? <>{primaryFact(asked) && <span><Kbd>↵</Kbd> open fact</span>}<span><Kbd>Esc</Kbd> back</span></>
+              : <><span><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span><span><Kbd>↵</Kbd> {shown[active]?.id === "ask" ? "ask" : "open"}</span><span><Kbd>N</Kbd> remember</span></>}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

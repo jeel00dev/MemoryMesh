@@ -1038,3 +1038,93 @@ button.chip:hover { border-color: var(--line-strong); }
 }
 .chev { flex: none; transition: transform 260ms var(--spring-snappy); }
 .chev.open { transform: rotate(90deg); }
+
+/* ------------------------------------------------- 0.7: ask, settle, a memory as a file */
+/* Danger only where something is destroyed: GitHub's danger reds. */
+.btn-danger { background: #da3633; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+.btn-danger:hover:not(:disabled) { background: #c42b28; }
+.light .btn-danger { background: #cf222e; }
+.light .btn-danger:hover:not(:disabled) { background: #b81d27; }
+
+.menu-sep { height: 1px; margin: 5px 6px; background: var(--line); }
+.menu-item.danger { color: var(--bad); }
+.menu-item.danger[data-highlighted] { background: var(--bad-bg); }
+
+/* What a person can do about an item that needs attention, beside its date. */
+.line.has-action { grid-template-columns: 24px minmax(0, 1fr) auto auto; }
+.line-action { height: 26px; padding: 0 10px; font-size: 12.5px; }
+
+/* Ask: the answer takes the list's place in the palette; the value first, then how the question was read. */
+.palette-item.ask-item svg, .palette-item.ask-item[data-active="true"] svg { color: var(--accent-text); }
+.ask { display: flex; flex-direction: column; gap: 12px; max-height: min(460px, 62vh); overflow: auto; padding: 16px 18px 18px;
+       animation: ask-in var(--t-snappy) var(--spring-snappy) both; }
+@keyframes ask-in { from { opacity: 0; transform: translateY(6px); } }
+.ask-head { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 11.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; }
+.ask-head svg { color: var(--accent-text); }
+.ask-value { font-size: 36px; line-height: 1.05; font-weight: 650; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ask-value.sm { font-size: 28px; }
+.ask-value.muted { color: var(--text-3); font-size: 26px; }
+.ask-lead { display: flex; align-items: baseline; gap: 10px; }
+.ask-subject { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.ask-meta, .ask-text { color: var(--text-2); font-size: 13px; line-height: 1.5; }
+.ask-hint { color: var(--text-3); font-size: 13px; line-height: 1.55; }
+.ask-read { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 12px; }
+.ask-read .chip { height: 22px; padding: 0 8px; color: var(--text-2); font-size: 11.5px; font-weight: 550; }
+.ask-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.ask-side { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--bad) 28%, var(--inset-line));
+            border-radius: 12px; background: var(--inset-bg); }
+.ask-side b { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.ask-side span { color: var(--text-3); font-size: 12px; }
+.ask-rows { display: flex; flex-direction: column; gap: 1px; margin: 0 -8px; }
+.ask-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 36px; padding: 6px 10px; border: 0;
+           border-radius: 9px; background: none; color: var(--text); font-size: 13.5px; text-align: left; cursor: pointer; transition: background var(--fast); }
+.ask-row:hover, .ask-row:focus-visible { background: var(--hover); outline: none; }
+.ask-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ask-step-wrap { display: inline-flex; align-items: center; gap: 8px; }
+.ask-step { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 1px solid var(--inset-line); border-radius: 12px; background: var(--inset-bg); }
+.ask-step b { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ask-step span { color: var(--text-3); font-size: 11.5px; }
+.ask-step.bad b { color: var(--bad); }
+.ask-because { display: flex; flex-direction: column; gap: 6px; }
+.ask-reason { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 10px; color: var(--text-2); font-size: 13px; }
+.ask-reason-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ask-loading { display: flex; align-items: center; gap: 10px; padding: 22px 18px; color: var(--text-2); font-size: 13.5px; }
+.ask-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-text); animation: ask-pulse 1s ease-in-out infinite; }
+@keyframes ask-pulse { 50% { opacity: 0.3; transform: scale(0.7); } }
+
+/* Settle: each side of the conflict is a card; the one you checked gets the accent ring. */
+.dialog.settle { width: min(600px, calc(100vw - 32px)); }
+.dialog-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 1px solid var(--inset-line); border-radius: 10px;
+               background: var(--inset-bg); color: var(--accent-text); }
+.dialog-icon.bad { color: var(--bad); }
+.settle-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.settle-option { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 14px 40px 12px 14px; border: 1px solid var(--line-strong);
+                 border-radius: 14px; background: var(--control-light), var(--card); color: var(--text); text-align: left; cursor: pointer;
+                 transition: border-color var(--fast), box-shadow var(--fast); }
+.settle-option:hover { border-color: color-mix(in srgb, var(--glow) 45%, var(--line-strong)); }
+.settle-option.on { border-color: var(--glow); box-shadow: 0 0 0 3px var(--accent-soft); }
+.settle-option b { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.settle-check { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 18px; height: 18px; border: 1.5px solid var(--line-strong);
+                border-radius: 50%; color: var(--accent-ink); transition: background var(--fast), border-color var(--fast); }
+.settle-option.on .settle-check { border-color: var(--accent); background: var(--accent); }
+.settle-sources { color: var(--text-3); font-size: 12px; }
+.settle-quote { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text-2); font-size: 12.5px; line-height: 1.45; }
+.settle-report { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--inset-line); border-radius: 12px; background: var(--inset-bg); }
+.settle-report b { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.settle-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.settle-chips .chip { height: 28px; padding: 0 12px; cursor: pointer; }
+.chip.on { border-color: var(--glow); background: var(--accent-soft); color: var(--accent-text); }
+.input.sm { width: 140px; height: 28px; padding: 0 10px; border-radius: var(--r-pill); font-size: 13px; }
+.settle-note { color: var(--text-3); font-size: 12.5px; line-height: 1.5; }
+.settle-error { color: var(--bad); font-size: 13px; }
+
+/* Import: a file drop that turns into a summary of what the file holds. */
+.drop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 16px; border: 1.5px dashed var(--line-strong); border-radius: 14px;
+        background: var(--inset-bg); color: var(--text-2); text-align: center; cursor: pointer; transition: border-color var(--fast), background var(--fast); }
+.drop svg { color: var(--text-3); }
+.drop b { color: var(--text); font-size: 14px; }
+.drop span { color: var(--text-3); font-size: 12.5px; }
+.drop.over, .drop:hover { border-color: var(--glow); background: var(--accent-soft); }
+.drop.done { border-style: solid; }
+
+@media (prefers-reduced-motion: reduce) { .ask, .ask-pulse { animation: none; } }

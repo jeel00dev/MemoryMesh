@@ -11,6 +11,7 @@ const TOOLS: [string, string][] = [
   ["why", "The evidence and decisions behind it"],
   ["history", "Every belief and correction"],
   ["which", "Which subjects have a value"],
+  ["ask", "A question in plain words"],
 ];
 
 const ENDPOINTS: [string, string, string][] = [
@@ -19,6 +20,8 @@ const ENDPOINTS: [string, string, string][] = [
   ["GET", "/why", "Its evidence trail"],
   ["GET", "/history", "Every version of it"],
   ["GET", "/which", "Find subjects by value"],
+  ["GET", "/ask?q=", "A question in plain words"],
+  ["POST", "/settle", "What a person checked"],
   ["GET", "/events", "Live decisions (SSE)"],
 ];
 
@@ -42,6 +45,7 @@ export function ConnectPage() {
   const subject = catalog?.subjects[0];
   const fact = subject?.facts.find((f) => !f.derived);
   const entity = subject?.entity ?? "pay-api-01";
+  const name = subject?.name ?? entity;
   const attribute = fact?.attribute ?? "runtime.default_python";
   const context = fact && Object.keys(fact.context).length ? fact.context : { env: "prod" };
   const contextQuery = Object.entries(context).map(([k, v]) => `${k}:${v}`).join(",");
@@ -62,7 +66,10 @@ curl ${origin}/v1/${memory}/remember \\
 # recall: what is true now (swap recall for why to get the evidence trail)
 curl -G ${origin}/v1/${memory}/recall \\
   -d entity=${entity} -d attribute=${attribute} \\
-  -d context=${contextQuery}`;
+  -d context=${contextQuery}
+
+# or ask in plain words
+curl -G ${origin}/v1/${memory}/ask --data-urlencode "q=What changed for ${name}?"`;
   const python = `import httpx
 
 mesh = httpx.Client(base_url="${origin}/v1/${memory}")
@@ -71,23 +78,31 @@ mesh.post("/remember", json={"source": "${source}", "facts": [
 
 (answer,) = mesh.get("/recall", params={"entity": "${entity}", "attribute": "${attribute}",
                                        "context": "${contextQuery}"}).json()["answers"]
-print(answer["value"], answer["status"], answer["since"])`;
+print(answer["value"], answer["status"], answer["since"])
+print(mesh.get("/ask", params={"q": "What changed for ${name}?"}).json()["text"])`;
+  const local = `# a model on this machine as the agent (llama.cpp, CPU only), using these tools over MCP
+scripts/llm-server.sh &
+cd backend
+uv run python ../examples/local_agent.py --memory ${memory} \\
+  "What changed for ${name}, and why?"`;
 
   return (
     <div className="connect">
       <Step n={1} title="Run it" text={<>One process serves this UI, the API and the live event stream. Needs Python 3.12+ and PostgreSQL; set <code className="mono">MEMORYMESH_DSN</code> to use your own database.</>}>
         <CodeBlock code={"cd memorymesh/backend\nuv run mm serve"} />
       </Step>
-      <Step n={2} title="Give your agent a memory" text="Any MCP client works. Your agent gets six tools; no SDK, no prompt changes.">
+      <Step n={2} title="Give your agent a memory" text="Any MCP client works. Your agent gets seven tools; no SDK, no prompt changes.">
         <Tabs.Root defaultValue="claude">
           <Tabs.List className="tabs compact" aria-label="Client">
             <Tabs.Trigger className="tab" value="claude">Claude Code</Tabs.Trigger>
             <Tabs.Trigger className="tab" value="json">Claude Desktop, Cursor</Tabs.Trigger>
             <Tabs.Trigger className="tab" value="vscode">VS Code</Tabs.Trigger>
+            <Tabs.Trigger className="tab" value="local">A local model</Tabs.Trigger>
           </Tabs.List>
           <Tabs.Content value="claude"><CodeBlock code={claudeCode} /></Tabs.Content>
           <Tabs.Content value="json"><CodeBlock code={json} /></Tabs.Content>
           <Tabs.Content value="vscode"><CodeBlock code={`// .vscode/mcp.json\n${vscode}`} /></Tabs.Content>
+          <Tabs.Content value="local"><CodeBlock code={local} /></Tabs.Content>
         </Tabs.Root>
       </Step>
       <Step n={3} title="Or call it over HTTP" text="Plain JSON from any language. Every error says what to do next.">

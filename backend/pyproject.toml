@@ -1,6 +1,6 @@
 [project]
 name = "memorymesh"
-version = "0.6.0"
+version = "0.7.0"
 description = "Conflict-aware, time-aware long-term memory for AI agents"
 readme = "README.md"
 requires-python = ">=3.12"

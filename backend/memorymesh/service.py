@@ -16,6 +16,7 @@ in UTC against the current time.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 import uuid
@@ -25,7 +26,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .adjudicate import show_value
-from .engine import Engine
+from .ask import Understood, Vocabulary, model_understand, understand
+from .engine import Engine, EntityDef
 from .extract import Extractor
 from .inputs import ClaimIn, ObservationIn
 from .llm import LocalLLM
@@ -36,6 +38,9 @@ from .store import Store, connect
 from .timeparse import resolve
 
 Kind = Literal["observed", "reported", "planned", "hypothetical"]
+EXPORT_FORMAT = "memorymesh.export"
+CURATOR_SOURCE = "you"  # the person using the interface, as a source (kind `curator`)
+_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 
 
 class MeshError(ValueError):
@@ -65,6 +70,21 @@ class Fact(BaseModel):
     kind: Kind = Field("reported", description="observed or reported state, or a planned or hypothetical change")
     present: bool = Field(True, description="For many-valued attributes: false records a removal")
     quote: str | None = Field(None, description="The exact words this fact rests on")
+
+
+class SettleIn(BaseModel):
+    """A person settles what the memory could not: picks a value for a fact, or gives a question its context."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entity: str | None = Field(None, description="The fact's subject (with attribute, context, member and value)")
+    attribute: str | None = None
+    context: dict[str, str] = Field(default_factory=dict, description="The fact's context; for a question, the "
+                                    "context it was missing, e.g. {'backend': 'cuda'}")
+    member: str | None = Field(None, description="For many-valued attributes: the member, with value true or false")
+    value: Any = Field(None, description="The value you checked")
+    claim: str | None = Field(None, description="An open question's claim id: give it `context` instead of a value")
+    note: str | None = Field(None, description="How you know, in a few words")
 
 
 class EvidenceIn(BaseModel):
@@ -167,6 +187,34 @@ def _inbox_view(row: dict[str, Any]) -> dict[str, Any]:
     return {"inbox": row["id"], "source": row["source"], "text": row["text"], "status": row["status"],
             "received_at": row["received_at"], "updated_at": row["updated_at"], "note": row["note"],
             "observation": row["observation_id"], "facts": row["facts"], "dropped": row["dropped"]}
+
+
+def _check_name(tenant: str) -> None:
+    if not _NAME.match(tenant):
+        raise MeshError("bad_name", f"{tenant!r} cannot name a memory",
+                        "Use lowercase letters, digits, dots, dashes or underscores (at most 63), e.g. 'fleet-2'.", 422)
+
+
+def _day(t: datetime | None) -> str:
+    return f"{t.day} {t:%b %Y}" if t else ""
+
+
+def _describe(name: str, label: str, answer: dict[str, Any]) -> str:
+    """One answer in a sentence: the value and since when, the dispute, or why there is none."""
+    context = answer["fact"]["context"]
+    ctx = f" ({', '.join(context.values())})" if context else ""
+    member = f" {answer['fact']['member']}" if answer["fact"].get("member") else ""
+    head = f"{name} · {label}{member}{ctx}"
+    if answer["status"] == "accepted":
+        sources = list(dict.fromkeys(e["source_name"] for e in answer["evidence"]))
+        since = f" since {_day(answer['since'])}" if answer.get("since") else ""
+        by = (f", per {sources[0]}" if len(sources) == 1 else f", per {sources[0]} and {sources[1]}" if len(sources) == 2
+              else f", per {sources[0]}, {sources[1]} and others" if sources else "")
+        return f"{head}: {answer['shown']}{since}{by}."
+    if answer["status"] == "disputed":
+        sides = " vs ".join(show_value(a["value"]) for a in answer["alternatives"])
+        return f"{head} is disputed: {sides}, at equal weight."
+    return f"{head} has no settled answer yet."
 
 
 # ------------------------------------------------------------------ service
@@ -322,6 +370,200 @@ class MeshService:
                 "true_at": valid_at or datetime.now(UTC), "known_at": known_by or datetime.now(UTC),
                 "subjects": [{"entity": r["entity"], "context": r["scope"], "since": r["since"]} for r in rows]}
 
+    # ----------------------------------------------------------------- ask
+    def _vocabulary(self, tenant: str) -> Vocabulary:
+        values: dict[str, set[str]] = {}
+        current = self.store.current_beliefs_at(tenant, datetime.now(UTC))
+        for b in current:
+            if b["status"] == "accepted" and (not b["member"] or b["value"] is True):
+                values.setdefault(b["attribute"], set()).add(b["member"] or show_value(b["value"]))
+        # Every fact with evidence, and every conclusion held now (derived facts have no evidence of their own).
+        keys = {(r["entity_id"], r["attribute"], r["scope_key"], r["member"]) for r in self.store.fact_stats(tenant)}
+        keys |= {(b["entity_id"], b["attribute"], b["scope_key"], b["member"]) for b in current}
+        return Vocabulary(
+            names=self.store.entity_names(tenant),
+            subjects={e["id"]: (e["type"], e["name"] or e["id"]) for e in self.store.entities(tenant)},
+            keys=[(e, a, parse_scope_key(scope), m) for e, a, scope, m in sorted(keys)],
+            values=values,
+        )
+
+    def ask(self, tenant: str, question: str, *, model: bool = True) -> dict[str, Any]:
+        """A question in plain words: read into one of the verbs (in code, or by the local model when the words are
+        not enough), then answered by that verb. Without an answer, the facts that come closest."""
+        pack = self._pack(tenant)
+        question = (question or "").strip()
+        if not question:
+            raise MeshError("empty_question", "the question is empty",
+                            "Ask something like 'What port does the server use?' or 'Why is batch-01 flagged?'", 422)
+        now = datetime.now(UTC)
+        vocab = self._vocabulary(tenant)
+        reading = understand(question, pack, vocab, now)
+        found = reading.understood
+        if found is None and model:
+            llm = LocalLLM(timeout=120)
+            if llm.available():
+                found = model_understand(llm, question, pack, vocab, now, reading.suggestions or vocab.keys)
+        if found is None:
+            suggestions = [self._key_view(pack, vocab, k) for k in reading.suggestions]
+            lead = {"subject": "Which subject do you mean?", "attribute": "What do you want to know about it?"}
+            text = lead.get(reading.missing or "", "I could not tell which fact you mean.")
+            return {"question": question, "understood": None, "missing": reading.missing, "suggestions": suggestions,
+                    "text": text + (" Closest: " + "; ".join(f"{v['name']} · {v['label']}" for v in suggestions[:3])
+                                    if suggestions else "")}
+        if found.verb == "history":  # history needs one fact: a question that leaves context open gets answers
+            keys = [k for k in vocab.keys if k[0] == found.entity and k[1] == found.attribute
+                    and found.context.items() <= k[2].items() and (found.member is None or k[3] == found.member)]
+            if len(keys) == 1:
+                found.context, found.member = keys[0][2], keys[0][3] or None
+            else:
+                found.verb = "recall"
+        result = self._run(tenant, found)
+        return {"question": question, "understood": self._understood_view(pack, vocab, found), "verb": found.verb,
+                "result": result, "text": self._say(pack, vocab, found, result)}
+
+    def _run(self, tenant: str, u: Understood) -> dict[str, Any]:
+        if u.verb == "which":
+            return self.which(tenant, u.attribute, u.value, u.context or None, u.true_at, u.known_at)
+        if u.verb == "history":
+            return self.history(tenant, u.entity, u.attribute, u.context, u.member)
+        verb = self.why if u.verb == "why" else self.recall
+        return verb(tenant, u.entity, u.attribute, u.context, u.true_at, u.known_at, u.member)
+
+    @staticmethod
+    def _key_view(pack: DomainPack, vocab: Vocabulary, key: tuple[str, str, dict[str, str], str]) -> dict[str, Any]:
+        entity, attribute, context, member = key
+        spec = pack.attributes.get(attribute)
+        return {"entity": entity, "name": vocab.subjects.get(entity, (None, entity))[1], "attribute": attribute,
+                "label": (spec.label if spec else "") or attribute, "context": context,
+                **({"member": member} if member else {})}
+
+    def _understood_view(self, pack: DomainPack, vocab: Vocabulary, u: Understood) -> dict[str, Any]:
+        spec = pack.attribute(u.attribute)
+        return {"verb": u.verb, "via": u.via, "entity": u.entity,
+                "name": vocab.subjects.get(u.entity, (None, u.entity))[1] if u.entity else None,
+                "attribute": u.attribute, "label": spec.label or u.attribute, "context": u.context,
+                **({"member": u.member} if u.member else {}), **({"value": u.value} if u.verb == "which" else {}),
+                "true_at": u.true_at, "known_at": u.known_at}
+
+    def _say(self, pack: DomainPack, vocab: Vocabulary, u: Understood, result: dict[str, Any]) -> str:
+        """The answer in one or two sentences, for agents and for the answer card's headline."""
+        label = pack.attribute(u.attribute).label or u.attribute
+        name = vocab.subjects.get(u.entity, (None, u.entity))[1] if u.entity else ""
+        at = f" on {_day(u.true_at)}" if u.true_at else ""
+        if u.verb == "which":
+            subjects = result["subjects"]
+            ctx = "".join(f" in {v}" for v in u.context.values())
+            shown = "" if u.value is True else f" {show_value(u.value)}"
+            names = ", ".join(vocab.subjects.get(s["entity"], (None, s["entity"]))[1] for s in subjects[:6])
+            return (f"{len(subjects)} subject{'' if len(subjects) == 1 else 's'} with {label}{shown}{ctx}{at}"
+                    + (f": {names}{' …' if len(subjects) > 6 else '.'}" if subjects else "."))
+        if u.verb == "history":
+            current = sorted((b for b in result["beliefs"] if b["known_to"] is None and b["status"] == "accepted"),
+                             key=lambda b: b["from"])
+            steps = [f"{b['shown']} (from {_day(b['from'])})" for b in current]
+            return f"{name} · {label}: " + (" → ".join(steps) if steps else "no settled value yet") + "."
+        answers = [t["answer"] for t in result["trails"]] if u.verb == "why" else result["answers"]
+        if not answers:
+            return f"Nothing is known about {name} · {label}{at} yet."
+        lead = f"On {_day(u.true_at)}" + (" as known then" if u.known_at else "") + ": " if u.true_at else ""
+        if pack.attribute(u.attribute).cardinality == "many" and not u.member and len(answers) > 1:
+            held = [a["fact"]["member"] for a in answers if a["status"] == "accepted" and a["value"] is True]
+            disputed = sum(a["status"] == "disputed" for a in answers)
+            listed = f", among them {', '.join(held[:4])}{' …' if len(held) > 4 else ''}" if held else ""
+            return f"{lead}{name} · {label}: {len(held)}{listed}" + (f"; {disputed} disputed." if disputed
+                                                                     else "" if listed.endswith("…") else ".")
+        said = [_describe(name, label, a) for a in answers[:3]]
+        if len(answers) > 1:
+            return f"{lead}{len(answers)} answers, one per context. " + " ".join(said) + (" …" if len(answers) > 3 else "")
+        text = lead + said[0]
+        if u.verb == "why" and result["trails"] and result["trails"][0]["decisions"]:
+            text += " " + result["trails"][0]["decisions"][-1]["reason"]
+        return text
+
+    # -------------------------------------------------------------- settle
+    def _curator(self, tenant: str) -> str:
+        source = self.store.source(tenant, CURATOR_SOURCE)
+        if source is None:
+            self.store.upsert_source(tenant, CURATOR_SOURCE, "curator", "You")
+        elif source["kind"] != "curator":
+            raise MeshError("source_taken", f"source {CURATOR_SOURCE!r} in {tenant} is a {source['kind']}",
+                            "Settle through another memory, or rename that source.", 409)
+        return CURATOR_SOURCE
+
+    def settle(self, tenant: str, request: SettleIn) -> dict[str, Any]:
+        """Record what a person checked. A value for a fact is evidence from "you" (the curator, at full weight),
+        dated from the start of the open conflict so that it settles it; the other side stays, overruled, with its
+        reason. Context for an open question amends the original report, which keeps its source and its weight."""
+        pack = self._pack(tenant)
+        if request.claim:
+            return self._answer_question(tenant, pack, request)
+        if not request.entity or not request.attribute:
+            raise MeshError("bad_settle", "settle needs entity, attribute and value, or a question's claim",
+                            "Send {entity, attribute, context, value} or {claim, context}.", 422)
+        if request.attribute not in pack.attributes:
+            raise MeshError("unknown_attribute", f"{request.attribute!r} is not part of the {pack.pack} domain",
+                            f"Attributes: {', '.join(sorted(pack.attributes))}.", 422)
+        spec = pack.attribute(request.attribute)
+        label = spec.label or request.attribute
+        if spec.derived:
+            raise MeshError("derived", f"{label} is concluded from other facts by rules",
+                            "Settle the facts it follows from; it follows by itself.", 422)
+        many = spec.cardinality == "many"
+        if many and (request.member is None or not isinstance(request.value, bool)):
+            raise MeshError("bad_settle", f"{label} holds several values: name the member and send value true or false",
+                            status=422)
+        key = self._key(tenant, request.entity, request.attribute, request.context, request.member)
+        chosen = request.value
+        # When the open conflict began: the current answer's start if it is disputed, else the earliest open report.
+        since = None
+        answers = self.memory.ask(tenant, key.entity, key.attribute, key.scope, member=key.member or None)
+        current = next((a for a in answers if a.scope == key.scope and (a.member or "") == key.member), None)
+        if current is not None and current.status == "disputed":
+            since = current.start
+        else:
+            open_ = [r for r in self.store.evidence_of_key(tenant, key)
+                     if r["status"] in ("unverified", "disputed") and not r["superseded_by"] and not r["retracted_by"]]
+            agreeing = [r for r in open_ if r["value"] == chosen] or open_
+            since = min((r["valid_from"] for r in agreeing if r["valid_from"]), default=None)
+        source = self._curator(tenant)
+        shown = ("present" if chosen else "absent") if many else show_value(chosen)
+        fact = Fact(entity=key.entity, attribute=key.attribute, value=key.member if many else chosen,
+                    context=key.scope, since=since, exact=False if since else None, kind="observed",
+                    present=bool(chosen) if many else True, quote=request.note or None)
+        what = f"{label}{' ' + key.member if many else ''}"
+        text = f"Checked and settled in the interface: {what} is {shown}." + (f" {request.note}" if request.note else "")
+        result = self.remember(tenant, EvidenceIn(source=source, facts=[fact], text=text))
+        return {**result, "settled": {"fact": fact_view(key), "value": chosen, "since": since}}
+
+    def _answer_question(self, tenant: str, pack: DomainPack, request: SettleIn) -> dict[str, Any]:
+        row = self.store.claim_rows(tenant, [request.claim]).get(request.claim)
+        if row is None:
+            raise MeshError("unknown_claim", f"no claim {request.claim!r} in {tenant}", status=404)
+        if row["status"] != "needs_scope" or row["superseded_by"] or row["retracted_by"]:
+            raise MeshError("not_a_question", f"{request.claim} is not waiting for its context", status=409)
+        spec = pack.attribute(row["attribute"])
+        stray = sorted(set(request.context) - set(spec.scope_dims))
+        missing = sorted(set(spec.required_scope) - set(row["scope"]) - set(request.context))
+        if stray or missing or not request.context:
+            raise MeshError("bad_context", f"{spec.label or row['attribute']} takes context {spec.scope_dims}",
+                            f"Give {', '.join(missing) or 'the missing context'}, e.g. "
+                            f"{{'{(missing or spec.scope_dims or ['env'])[0]}': '...'}}.", 422)
+        obs = self.store.observation(tenant, row["observation_id"])
+        index = int(request.claim.rsplit("#", 1)[1]) - 1
+        facts = []
+        for i, c in enumerate(obs["payload"].get("claims", [])):
+            scope = {**(c.get("scope") or {}), **(request.context if i == index else {})}
+            facts.append(Fact(entity=c["entity"], attribute=c["attribute"], value=c["value"], context=scope,
+                              since=c.get("valid_from"), until=c.get("valid_to"), exact=c.get("start_exact"),
+                              kind=c.get("modality", "reported"), present=c.get("present", True),
+                              quote=c.get("evidence")))
+        added = ", ".join(f"{k} {v}" for k, v in request.context.items())
+        note = f" {request.note}" if request.note else ""
+        text = f"{obs['content'] or ''}\n[Context added by you in the interface: {added}.{note}]".strip()
+        result = self.remember(tenant, EvidenceIn(source=obs["source_id"], facts=facts, text=text, amends=obs["id"],
+                                                   quotes=obs["quotes"], reported_at=obs["reported_at"]))
+        return {**result, "answered": {"claim": request.claim, "context": request.context}}
+
     # ------------------------------------------------------------ memories
     def memories(self) -> list[dict[str, Any]]:
         return [{"tenant": t["id"], "domain": t["pack"], "clock": t["last_recorded_at"], **self.store.counts(t["id"])}
@@ -329,6 +571,7 @@ class MeshService:
 
     def create(self, tenant: str, domain: str, sources: dict[str, dict[str, str]], replace: bool = False) -> dict:
         """A new memory for one domain pack, with its sources ({id: {kind, name}})."""
+        _check_name(tenant)
         if domain not in self.packs:
             raise MeshError("unknown_domain", f"no domain pack {domain!r}", f"Packs: {', '.join(sorted(self.packs))}.", 422)
         if self.store.tenant(tenant) is not None and not replace:
@@ -343,6 +586,65 @@ class MeshService:
 
         report = run(self.engine, self.memory, load_scenario(path), tenant=tenant)
         return {"tenant": tenant, "observations": len(report.events), "checks_failed": report.problems()}
+
+    def delete(self, tenant: str) -> dict[str, Any]:
+        """Delete a memory and everything in it."""
+        self._pack(tenant)
+        counts = self.store.counts(tenant)
+        self.store.drop_tenant(tenant)
+        self.engine.forget(tenant)
+        return {"deleted": tenant, **counts}
+
+    def export(self, tenant: str) -> dict[str, Any]:
+        """Everything needed to rebuild this memory: its sources, subjects and every piece of evidence in the order
+        it was recorded, with the typed facts it carried (as read, for messages the local model read)."""
+        pack = self._pack(tenant)
+        extractors = self.store.observation_extractors(tenant)
+        aliases: dict[str, list[str]] = {}
+        for alias, entity in self.store.aliases(tenant):
+            aliases.setdefault(entity, []).append(alias)
+        return {
+            "format": EXPORT_FORMAT, "version": 1, "exported_at": datetime.now(UTC), "memory": tenant,
+            "domain": pack.pack, "policy": pack.policy_version, "counts": self.store.counts(tenant),
+            "sources": [{"id": s["id"], "kind": s["kind"], "name": s["name"]} for s in self.store.sources(tenant)],
+            "subjects": [{"id": e["id"], "type": e["type"], "name": e["name"], "aliases": aliases.get(e["id"], [])}
+                         for e in self.store.entities(tenant)],
+            "observations": [{
+                "id": o["id"], "source": o["source_id"], "external_id": o["external_id"], "text": o["content"],
+                "reported_at": o["reported_at"], "recorded_at": o["recorded_at"], "quotes": o["quotes"],
+                "amends": o["amends"], "retracts": o["retracts"], "extractor": extractors.get(o["id"], "structured"),
+                "claims": o["payload"].get("claims", []),
+            } for o in self.store.observations(tenant)],
+        }
+
+    def import_memory(self, tenant: str, doc: dict[str, Any], replace: bool = False) -> dict[str, Any]:
+        """Rebuild an exported memory under `tenant` by replaying its evidence in order. Decisions are a pure
+        function of the evidence and the policy, so the result matches the original."""
+        _check_name(tenant)
+        if doc.get("format") != EXPORT_FORMAT or doc.get("version") != 1:
+            raise MeshError("bad_export", "this is not a MemoryMesh export (version 1)",
+                            "Export a memory with GET /v1/memories/{memory}/export.", 422)
+        domain = doc.get("domain")
+        if domain not in self.packs:
+            raise MeshError("unknown_domain", f"no domain pack {domain!r}", f"Packs: {', '.join(sorted(self.packs))}.", 422)
+        if self.store.tenant(tenant) is not None and not replace:
+            raise MeshError("exists", f"a memory named {tenant!r} exists", "Choose another name, or pass replace=true.", 409)
+        sources = {s["id"]: (s["kind"], s.get("name") or s["id"]) for s in doc.get("sources", [])}
+        subjects = {e["id"]: EntityDef(type=e.get("type"), name=e.get("name"), aliases=list(e.get("aliases") or []))
+                    for e in doc.get("subjects", [])}
+        self.engine.create_tenant(tenant, domain, sources, subjects, replace=replace)
+        try:
+            for o in doc.get("observations", []):
+                self.engine.ingest(tenant, ObservationIn(
+                    id=o["id"], source=o["source"], external_id=o.get("external_id"), text=o.get("text"),
+                    recorded_at=o["recorded_at"], reported_at=o.get("reported_at"), quotes=o.get("quotes"),
+                    amends=o.get("amends"), retracts=o.get("retracts"), extractor=o.get("extractor") or "structured",
+                    claims=[ClaimIn.model_validate(c) for c in o.get("claims", [])]))
+        except Exception:
+            self.store.drop_tenant(tenant)  # no half-built memory
+            self.engine.forget(tenant)
+            raise
+        return {"memory": tenant, "domain": domain, **self.store.counts(tenant)}
 
     # ------------------------------------------------------------- catalog
     def catalog(self, tenant: str) -> dict[str, Any]:
@@ -374,7 +676,8 @@ class MeshService:
         questions = [{"claim": q["id"], "observation": q["observation_id"], "entity": q["entity_id"],
                       "attribute": q["attribute"], "value": q["value"], "source": q["source_name"],
                       "text": q["content"], "question": f"Which {q['status_reason'].removeprefix('missing ')} "
-                      f"does this apply to?", "recorded_at": q["recorded_at"]}
+                      f"does this apply to?", "recorded_at": q["recorded_at"], "context": q["scope"] or {},
+                      "missing": q["status_reason"].removeprefix("missing ").split(", ")}
                      for q in self.store.open_questions(tenant)]
         return {
             "tenant": tenant, "clock": row["last_recorded_at"], "counts": self.store.counts(tenant),

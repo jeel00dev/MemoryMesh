@@ -92,7 +92,7 @@ Each source kind has an authority from 0 to 100, overridable per attribute. Each
 | `establish_min` | Authority needed to establish a first value for a key |
 | `change_min` | Authority needed to change or override an accepted value |
 
-Among simultaneous claims the highest authority wins, and the losers are kept as *overruled*. Equal authority with different values is a **dispute**. In the `fleet-ops` pack a person's chat message can establish a first value, but only a receipt, a scan or a probe can change it, and a wiki page never counts.
+Every pack also has a `curator` kind (authority 100 unless the pack sets its own): a person settling a conflict from the interface (5.9). Among simultaneous claims the highest authority wins, and the losers are kept as *overruled*. Equal authority with different values is a **dispute**. In the `fleet-ops` pack a person's chat message can establish a first value, but only a receipt, a scan or a probe can change it, and a wiki page never counts.
 
 ### 5.4 Decisions
 
@@ -152,6 +152,14 @@ MemoryMesh reports **evidence strength**, not an uncalibrated probability:
 - **disputed**: equal-authority evidence conflicts
 
 Copies are listed but never counted as independent. A calibrated probability needs labelled outcomes and is deferred until real workloads exist ([foundations §4](research/foundations.md)).
+
+### 5.9 Questions, settling, and a memory as a file (checkpoint 0.7)
+
+**Questions in plain words.** `ask` reads a question in code against the memory's own vocabulary: the names and aliases of its subjects, the words of each attribute (label, name, description), the context values it has seen with the pack's synonyms, the values it holds now, and time phrases (a day is read as it ended, "in August" as the month ended, "what did we think on…" as what was known then). It scores (subject, attribute) pairs, preferring a subject the attribute applies to and holds, and runs `recall`, `why`, `history` or `which`. A question that names no subject becomes a fleet-wide `which` when it names a held value, and goes to the only subject holding the attribute otherwise. Only when the words are not enough does the local model fill in the same form, and its form is kept only if every name in it exists. Nothing in `ask` decides anything; it chooses which verb answers.
+
+**Settling.** `settle` records what a person checked as evidence from `you`, a source of the built-in `curator` kind. A value for a disputed or unverified fact is dated from the start of the open conflict, so it joins the claims of that moment: the highest authority wins (5.3), agreeing evidence becomes support, and the other side is overruled with its reason. Nothing is overwritten, and later evidence still changes the fact by the usual rules. Context for an open question is an amendment of the original report (5.5): the same source restates it with the missing context, so it keeps its own weight. Answering a question does not make the report true. Derived facts are settled through their premises.
+
+**A memory as a file.** An export holds the sources, the subjects with their aliases, and every observation in recorded order with the typed facts it carried (as read, for messages the local model read, so an import needs no model). Import replays them. Decisions are a pure function of the evidence and the policy, so the rebuilt memory has the same facts and the same decisions, which a test checks.
 
 ## 6. Guarantees and how they are checked
 
@@ -245,9 +253,11 @@ How to read this table:
 | 0.3 | Core engine, bitemporal store, decisions, derived conclusions, scenarios, CLI | Done |
 | 0.4 | Free-text extraction with a local 4B model on the CPU, deterministic guards, date resolution, entity matching, extraction cache, measured evaluation with a held-out set | Done |
 | 0.5 | Incremental write path: checkpoints, evidence links, range-limited beliefs and derived conclusions, differential test against full recomputation. Research: [efficiency review](research/efficiency-review.md), [vector matching check](research/vector-matching.md) | Done |
-| **0.6** | REST API with live events, MCP server, web UI (overview, facts with a history timeline and a two-lane time chart with replay, a memory map of every subject and link, provenance boards and per-subject lineage, activity log, connection snippets); relations between subjects; three demos: fleet operations (tutorial), a real PyTorch bug hunt (4,715 claims), and a year of llama.cpp development from its git history (1,076 claims, 1,098 memories on the map) | **Done** |
-| 0.7 | Baselines (naive retrieval, newest-wins, full context), accuracy, cost and latency at scale | Next |
-| 1.0 | Hackathon submission | Planned |
+| 0.6 | REST API with live events, MCP server, web UI (overview, facts with a history timeline and a two-lane time chart with replay, a memory map of every subject and link, provenance boards and per-subject lineage, activity log, connection snippets); relations between subjects; three demos: fleet operations (tutorial), a real PyTorch bug hunt (4,715 claims), and a year of llama.cpp development from its git history (1,076 claims, 1,098 memories on the map) | Done |
+| **0.7** | Use it end to end: questions in plain words (`ask`: read in code, the local model only fills the same form), settling disputes, unverified reports and open questions from the interface (`settle`, a built-in curator source), live toasts for evidence from agents, a memory as a file (export, import by replay, delete), a local-model agent example | **Done** |
+| 0.8 | Premium finish: one palette everywhere, time travel for the whole app, a guided tour, a one-paragraph story per fact, laptop layouts and keyboard paths | Next |
+| 0.9 | Baselines (naive retrieval, newest-wins, vector matching with an LLM update), accuracy, cost and latency at scale | Planned |
+| 1.0 | Hackathon submission: one-command setup, demo video, CI | Planned |
 
 ## 10. Known limitations
 

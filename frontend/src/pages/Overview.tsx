@@ -9,9 +9,9 @@ import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, Flag, GitCommitVerti
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type ActivityDay, type Catalog, type Decision, type FactRef, type MemoryGraph } from "../api";
 import { ACTION, attr, compact, ctx, ms, num, short, stated, typeLabel, typeRank, value, when, type Tone } from "../lib/format";
-import { useMesh } from "../lib/mesh";
+import { useMesh, type SettleTarget } from "../lib/mesh";
 import { kindLabel, SourceIcon } from "../ui/brand";
-import { Empty, pressable, Segmented, Tip, useCountUp } from "../ui/kit";
+import { Button, Empty, pressable, Segmented, Tip, useCountUp } from "../ui/kit";
 
 /* ---------------------------------------------------------------- series */
 // Every decision falls in one of three groups: green for what changed, purple for what was confirmed, orange for what
@@ -24,15 +24,21 @@ export const SERIES = [
 const sumOf = (d: ActivityDay, actions: readonly string[]) => actions.reduce((n, a) => n + (d.decisions[a] ?? 0), 0);
 
 /* ------------------------------------------------------------- attention */
-export type Attention = { id: string; tone: Tone; icon: typeof Flag; kind: string; title: string; detail: string; meta: string; fact?: FactRef; quote?: string | null; t?: string | null };
+export type Attention = { id: string; tone: Tone; icon: typeof Flag; kind: string; title: string; detail: string; meta: string; fact?: FactRef; quote?: string | null; t?: string | null;
+                          /** What a person can do about it here: settle a dispute, confirm a report, answer a question. */
+                          settle?: { label: string; target: SettleTarget } };
 
 /** Everything that waits for a person: disputes, open questions, unverified reports, and conclusions that raise a flag. */
 export function attentionOf(catalog: Catalog): Attention[] {
   const disputes: Attention[] = [], questions: Attention[] = [], unverified: Attention[] = [], flags: Attention[] = [];
   const names = new Map(catalog.subjects.map((s) => [s.entity, s.name]));
   for (const q of catalog.questions) {
-    questions.push({ id: `q-${q.claim}`, tone: "warn", icon: CircleHelp, kind: "Question", title: `${names.get(q.entity) ?? q.entity} · ${attr(q.attribute)}`,
-                     detail: `Says “${value(q.value)}”. ${q.question}`, quote: q.text, meta: short(q.recorded_at), t: q.recorded_at });
+    const title = `${names.get(q.entity) ?? q.entity} · ${attr(q.attribute)}`;
+    questions.push({ id: `q-${q.claim}`, tone: "warn", icon: CircleHelp, kind: "Question", title,
+                     detail: `Says “${value(q.value)}”. ${q.question}`, quote: q.text, meta: short(q.recorded_at), t: q.recorded_at,
+                     settle: { label: "Answer", target: { kind: "question", claim: q.claim, title, attribute: q.attribute, value: q.value,
+                                                          source: q.source, text: q.text, question: q.question,
+                                                          context: q.context ?? {}, missing: q.missing ?? [] } } });
   }
   const specs = new Map(catalog.attributes.map((a) => [a.name, a]));
   for (const s of catalog.subjects) {
@@ -41,13 +47,17 @@ export function attentionOf(catalog: Catalog): Attention[] {
       const where = `${Object.keys(f.context).length ? ` · ${ctx(f.context)}` : ""}${f.member ? ` · ${f.member}` : ""}`;
       const id = `${s.entity}-${f.attribute}-${ctx(f.context)}-${f.member ?? ""}`;
       if (f.status === "disputed") {
-        disputes.push({ id: `d-${id}`, tone: "bad", icon: TriangleAlert, kind: "Dispute", title: `${s.name} · ${attr(f.attribute)}${where}`,
+        const title = `${s.name} · ${attr(f.attribute)}${where}`;
+        disputes.push({ id: `d-${id}`, tone: "bad", icon: TriangleAlert, kind: "Dispute", title,
                         detail: f.member ? "Sources of equal weight disagree on whether it holds" : `Sources disagree: ${f.alternatives.map(value).join(" or ")}`,
-                        meta: short(f.last_recorded), fact: ref, t: f.last_recorded });
+                        meta: short(f.last_recorded), fact: ref, t: f.last_recorded,
+                        settle: f.derived ? undefined : { label: "Settle", target: { kind: "fact", fact: ref, title } } });
       } else if (f.status === "unknown" && f.pending === "unverified") {
-        unverified.push({ id: `u-${id}`, tone: "warn", icon: Hourglass, kind: "Unverified",
-                          title: `${s.name} · ${attr(f.attribute)}${where}`, detail: "Only weak evidence: nothing strong enough has confirmed it",
-                          meta: short(f.last_recorded), fact: ref, t: f.last_recorded });
+        const title = `${s.name} · ${attr(f.attribute)}${where}`;
+        unverified.push({ id: `u-${id}`, tone: "warn", icon: Hourglass, kind: "Unverified", title,
+                          detail: "Only weak evidence: nothing strong enough has confirmed it",
+                          meta: short(f.last_recorded), fact: ref, t: f.last_recorded,
+                          settle: { label: "Confirm", target: { kind: "fact", fact: ref, title } } });
       } else if (f.derived && f.value === true) {
         const premise = specs.get(f.attribute)?.derived_from[0];
         const basis = premise && s.facts.find((p) => p.attribute === premise && ctx(p.context) === ctx(f.context));
@@ -594,14 +604,23 @@ function ListCard({ title, count, action, children, empty }: { title: string; co
   );
 }
 
-function Line({ icon, tone, title, detail, meta, onOpen }: { icon: ReactNode; tone?: Tone; title: ReactNode; detail: ReactNode; meta: ReactNode; onOpen?: () => void }) {
+function Line({ icon, tone, title, detail, meta, onOpen, action }: {
+  icon: ReactNode; tone?: Tone; title: ReactNode; detail: ReactNode; meta: ReactNode; onOpen?: () => void;
+  action?: { label: string; run: () => void };
+}) {
   return (
-    <div className={`line${onOpen ? " clickable" : ""}`} {...(onOpen ? pressable(onOpen) : {})}>
+    <div className={`line${onOpen ? " clickable" : ""}${action ? " has-action" : ""}`} {...(onOpen ? pressable(onOpen) : {})}>
       <span className={`line-icon ${tone ?? ""}`}>{icon}</span>
       <div className="line-main">
         <div className="line-title truncate">{title}</div>
         <div className="line-detail truncate">{detail}</div>
       </div>
+      {action && (
+        <Button size="sm" variant="secondary" className="line-action"
+                onClick={(e) => { e.stopPropagation(); action.run(); }} onKeyDown={(e) => e.stopPropagation()}>
+          {action.label}
+        </Button>
+      )}
       <div className="line-meta num">{meta}</div>
     </div>
   );
@@ -611,7 +630,7 @@ const more = (label: string, run: () => void) => <button className="link-btn" on
 
 /* ------------------------------------------------------------- attention */
 function AttentionCard({ items }: { items: Attention[] }) {
-  const { openFact, openFacts } = useMesh();
+  const { openFact, openFacts, setSettle } = useMesh();
   return (
     <ListCard title="Needs attention" count={items.length}
               action={items.length > 6 ? more(`All ${num(items.length)}`, () => openFacts("attention")) : undefined}
@@ -619,7 +638,8 @@ function AttentionCard({ items }: { items: Attention[] }) {
       {items.slice(0, 6).map((i) => {
         const Icon = i.icon;
         return <Line key={i.id} icon={<Icon size={16} strokeWidth={1.8} />} tone={i.tone} title={i.title} detail={i.detail}
-                     meta={<Tip content={i.kind}><span>{i.meta}</span></Tip>} onOpen={i.fact ? () => openFact(i.fact!) : () => openFacts("attention")} />;
+                     meta={<Tip content={i.kind}><span>{i.meta}</span></Tip>} onOpen={i.fact ? () => openFact(i.fact!) : () => openFacts("attention")}
+                     action={i.settle ? { label: i.settle.label, run: () => setSettle(i.settle!.target) } : undefined} />;
       })}
     </ListCard>
   );

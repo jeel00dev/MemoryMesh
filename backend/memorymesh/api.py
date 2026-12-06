@@ -29,7 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from . import __version__
 from .engine import ClockError
 from .policy import PolicyError, load_packs
-from .service import EvidenceIn, InboxReader, MeshError, MeshService, context_of
+from .service import EvidenceIn, InboxReader, MeshError, MeshService, SettleIn, context_of
 from .store import DEFAULT_DSN, SchemaError, Store
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,6 +52,10 @@ was known at a time (`known_at`). Five verbs, the same in this API, the MCP serv
 | why | `GET /v1/{memory}/why` | Which evidence and decisions say so? |
 | history | `GET /v1/{memory}/history` | How did this fact change, and how did our belief about it change? |
 | which | `GET /v1/{memory}/which` | Which subjects hold this value? |
+
+Two more for people: `GET /v1/{memory}/ask?q=` reads a question in plain words into one of these verbs and
+answers it, and `POST /v1/{memory}/settle` records what a person checked: a value that settles a dispute or an
+unverified report, or the context an open question was missing.
 
 Times are ISO 8601 or phrases such as `yesterday 18:00`, in UTC. Context is written `env:prod`.
 """
@@ -146,6 +150,22 @@ def create_app(dsn: str | None = None, packs_dir: Path | None = None, ui_dir: Pa
             raise MeshError("unknown_demo", f"no demo named {name!r}", f"Demos: {', '.join(DEMOS)}.", 404)
         return m.load_scenario(tenant, str(DEMOS[name]))
 
+    @app.delete("/v1/memories/{tenant}", tags=["admin"], dependencies=guard)
+    def delete_memory(m: Mesh, tenant: str) -> dict[str, Any]:
+        """Delete a memory and everything in it."""
+        return m.delete(tenant)
+
+    @app.get("/v1/memories/{tenant}/export", tags=["admin"], dependencies=guard)
+    def export_memory(m: Mesh, tenant: str) -> JSONResponse:
+        """Everything needed to rebuild the memory: sources, subjects, and every piece of evidence in order."""
+        return JSONResponse(jsonable_encoder(m.export(tenant)),
+                            headers={"Content-Disposition": f'attachment; filename="{tenant}.memorymesh.json"'})
+
+    @app.post("/v1/memories/{tenant}/import", tags=["admin"], dependencies=guard)
+    def import_memory(m: Mesh, tenant: str, doc: Annotated[dict[str, Any], Body()], replace: bool = False) -> dict:
+        """Rebuild an export under `tenant` by replaying its evidence: the same evidence gives the same memory."""
+        return m.import_memory(tenant, doc, replace)
+
     # ------------------------------------------------------------------ verbs
     @app.post("/v1/{tenant}/remember", tags=["verbs"], dependencies=guard)
     def remember(m: Mesh, tenant: str, evidence: EvidenceIn) -> JSONResponse:
@@ -176,6 +196,20 @@ def create_app(dsn: str | None = None, packs_dir: Path | None = None, ui_dir: Pa
               true_at: str | None = None, known_at: str | None = None) -> dict:
         """Which subjects hold `value`, true at `true_at`, as known at `known_at`."""
         return m.which(tenant, attribute, value, context_of(context) if context else None, true_at, known_at)
+
+    @app.get("/v1/{tenant}/ask", tags=["verbs"], dependencies=guard)
+    def ask(m: Mesh, tenant: str, q: str, model: bool = True) -> dict:
+        """A question in plain words ("What port does the server use?", "Which prod servers run an end-of-life
+        Python?", "Why is the benchmark disputed?"), read into recall, why, history or which and answered by it.
+        `understood` says how it was read; without a match, `suggestions` lists the closest facts. The local model
+        is asked only when the words are not enough (`model=false` never asks it)."""
+        return m.ask(tenant, q, model=model)
+
+    @app.post("/v1/{tenant}/settle", tags=["verbs"], dependencies=guard)
+    def settle(m: Mesh, tenant: str, request: SettleIn) -> dict:
+        """What a person checked: a value for a disputed or unverified fact (recorded as evidence from "you", at
+        full weight, from when the conflict began), or the context an open question was missing (`claim`)."""
+        return m.settle(tenant, request)
 
     # ----------------------------------------------------------------- memory
     @app.get("/v1/{tenant}/catalog", tags=["memory"], dependencies=guard)

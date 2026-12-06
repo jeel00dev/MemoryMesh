@@ -1,9 +1,11 @@
-import { Activity, BookText, Check, ChevronsUpDown, Cpu, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, RotateCcw, Search, Sun, Unplug } from "lucide-react";
+import { Activity, BookText, Check, ChevronsUpDown, Cpu, Download, FileUp, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, RotateCcw, Search, Sun, Trash2, Unplug } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { api } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
+import { DeleteDialog, exportMemory, ImportDialog } from "./components/MemoryDialogs";
 import { RememberDialog } from "./components/RememberDialog";
+import { SettleDialog } from "./components/SettleDialog";
 import { useMesh, type Page, type Theme } from "./lib/mesh";
 import { ActivityPage } from "./pages/Activity";
 import { ConnectPage } from "./pages/Connect";
@@ -50,7 +52,7 @@ export function App() {
           <h1>{title}</h1>
           <div className="grow" />
           <button className="search-btn" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
-            <Search size={15} /> <span>Search</span>
+            <Search size={15} /> <span>Search or ask</span>
           </button>
           <Tip content={<span>Add evidence <Kbd>N</Kbd></span>}>
             <Button variant="primary" onClick={() => setRemember(true)}><Plus size={16} /> Remember</Button>
@@ -65,6 +67,7 @@ export function App() {
         </div>
       </main>
       <RememberDialog />
+      <SettleDialog />
       <CommandPalette />
     </div>
   );
@@ -136,8 +139,14 @@ function Rail() {
 
 function MemorySwitcher({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
   const { memories, route, setMemory, catalog } = useMesh();
+  const toast = useToast();
+  const [importing, setImporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const name = route.memory ?? "—";
   return (
+    <>
+    <ImportDialog open={importing} onOpenChange={setImporting} />
+    <DeleteDialog open={deleting} onOpenChange={setDeleting} />
     <DropdownMenu.Root onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
         <button className="rail-item memory" aria-label={`Memory: ${name}. Switch memory`}>
@@ -158,9 +167,20 @@ function MemorySwitcher({ onOpenChange }: { onOpenChange: (open: boolean) => voi
               {m === route.memory && <Check size={15} style={{ marginLeft: "auto" }} />}
             </DropdownMenu.Item>
           ))}
+          <DropdownMenu.Separator className="menu-sep" />
+          {route.memory && (
+            <DropdownMenu.Item className="menu-item" onSelect={() => exportMemory(route.memory!, toast)}>
+              <Download size={15} /> Export {route.memory}
+            </DropdownMenu.Item>
+          )}
+          <DropdownMenu.Item className="menu-item" onSelect={() => setImporting(true)}><FileUp size={15} /> Import a memory…</DropdownMenu.Item>
+          {route.memory && (
+            <DropdownMenu.Item className="menu-item danger" onSelect={() => setDeleting(true)}><Trash2 size={15} /> Delete {route.memory}…</DropdownMenu.Item>
+          )}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+    </>
   );
 }
 

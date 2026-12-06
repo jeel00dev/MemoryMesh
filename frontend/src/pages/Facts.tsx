@@ -7,7 +7,7 @@
 import {
   ArrowRight,
   ArrowRightLeft, Check, ChevronRight, CircleHelp, Code2, CornerDownRight, Hourglass, Layers, ListTree, Network,
-  Pause, PencilLine, Play, Plus, RotateCcw, Search, X,
+  Pause, PencilLine, Play, Plus, RotateCcw, Scale, Search, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, contextParam, type Answer, type Catalog, type CatalogFact, type Decision, type Exhibit, type FactRef, type History } from "../api";
@@ -204,7 +204,7 @@ function Navigator({ catalog, selected, initial, attention, onSelect }: {
 
 /* ---------------------------------------------------------------- detail */
 function FactDetail({ fact }: { fact: FactRef }) {
-  const { route, setTimes, version, catalog, setRemember, openGraph } = useMesh();
+  const { route, setTimes, version, catalog, setRemember, openGraph, setSettle } = useMesh();
   const memory = route.memory!;
   const toast = useToast();
   const [history, setHistory] = useState<History | null>(null);
@@ -261,6 +261,9 @@ function FactDetail({ fact }: { fact: FactRef }) {
   const status: "accepted" | "disputed" | "unknown" = reading ? reading.status : "unknown";
   const hero = !reading ? "No answer" : reading.status === "disputed" ? reading.alternatives.map(value).join(" or ") : value(reading.value);
   const subject = catalog.subjects.find((s) => s.entity === fact.entity);
+  // As it stands now (whatever the playhead shows): open to settling when disputed or only weakly reported.
+  const now = subject?.facts.find((f) => f.attribute === fact.attribute && ctx(f.context) === ctx(fact.context) && (f.member ?? "") === (fact.member ?? ""));
+  const open = now?.status === "disputed" ? "disputed" : now?.pending === "unverified" ? "unverified" : null;
   const known = history.evidence.filter((e) => ms(e.recorded_at) <= k);
   const pending = subject?.facts.find((f) => sameFact(refOf(fact.entity, f), fact))?.pending;
 
@@ -292,6 +295,11 @@ function FactDetail({ fact }: { fact: FactRef }) {
               <Tip content="Copy as an API call"><Button icon variant="ghost" onClick={copyCall} aria-label="Copy as an API call"><Code2 size={16} /></Button></Tip>
               <Tip content="Lineage graph"><Button icon variant="ghost" onClick={() => openGraph(fact.entity)} aria-label="Lineage graph"><Network size={16} /></Button></Tip>
               {!history.derived && <Button variant="secondary" onClick={() => setRemember(true)}><Plus size={15} /> Add evidence</Button>}
+              {!history.derived && open && (
+                <Button variant="primary" onClick={() => setSettle({ kind: "fact", fact, title: `${subject?.name ?? fact.entity} · ${fact.member ?? attr(fact.attribute)}${Object.keys(fact.context).length ? ` · ${ctx(fact.context)}` : ""}` })}>
+                  <Scale size={15} /> {open === "disputed" ? "Settle" : "Confirm"}
+                </Button>
+              )}
             </div>
           </div>
           <div className="reading">

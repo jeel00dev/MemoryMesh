@@ -2,7 +2,7 @@
 
     claude mcp add memorymesh -- uv --directory /path/to/backend run mm mcp --memory fleet
 
-The tools are the five verbs plus `catalog`. They work on one memory, chosen at start.
+The tools are the five verbs, `ask` for plain-language questions, and `catalog`. They work on one memory, chosen at start.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ when something was true (true_at) and what was known at a time (known_at). It ne
 corrections, disputes and late news are kept and explained.
 
 Start with `catalog` to see the subjects, the attributes you can state and the source ids.
-Use `remember` to record what you observe (prefer typed facts; plain text is read by a local
+Use `ask` for a question in plain words when you are not sure of the names, `remember` to record what you observe (prefer typed facts; plain text is read by a local
 model in the background), `recall` to ask what holds, `why` for the evidence behind an answer,
 `history` for how a fact and the belief about it changed, and `which` for fleet-wide questions.
 Times are ISO 8601 or phrases like "yesterday 18:00" (UTC). Context is an object like {"env": "prod"}."""
@@ -122,6 +122,15 @@ def build_server(memory: str, dsn: str | None = None) -> MCPServer:
         Example: which("runtime.python_eol", true, {"env": "prod"}) lists production servers on an
         end-of-life Python."""
         return mesh().which(memory, attribute, value, context, true_at, known_at)
+
+    @server.tool(annotations=READ)
+    @explained
+    def ask(question: str) -> dict[str, Any]:
+        """A question in plain words, e.g. "What port does the server use?" or "Which prod servers run an
+        end-of-life Python?". Returns how it was read (`understood`: verb, subject, attribute, context, time), the
+        answer of that verb (`result`) and a one-line `text`; without a match, the closest facts (`suggestions`).
+        Prefer recall/why/history/which when you know the names."""
+        return mesh().ask(memory, question)
 
     return server
 

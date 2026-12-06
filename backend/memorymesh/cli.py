@@ -332,6 +332,78 @@ def cmd_demo(args) -> int:
     return 1 if failed else 0
 
 
+def _service():
+    from .service import MeshService
+
+    return MeshService(Store(connect()), _packs())
+
+
+def _run_service(work) -> int:
+    from .service import MeshError
+
+    try:
+        return work()
+    except MeshError as exc:
+        console.print(Text(f"{exc.message}. {exc.hint or ''}".strip(), style="red"))
+        return 1
+
+
+def cmd_question(args) -> int:
+    def work() -> int:
+        result = _service().ask(args.memory, args.question, model=not args.no_model)
+        if args.json:
+            print(json.dumps(result, indent=2, default=_json_default))
+            return 0
+        console.print(result["text"])
+        read = result.get("understood")
+        if read:
+            context = ", ".join(f"{k} {v}" for k, v in read["context"].items())
+            console.print(f"  read as {read['verb']}: {read['name'] or 'every subject'} · {read['label']}"
+                          f"{' · ' + context if context else ''}{' (by the local model)' if read['via'] == 'model' else ''}",
+                          style="dim")
+        return 0
+
+    return _run_service(work)
+
+
+def _json_default(value):
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def cmd_export(args) -> int:
+    def work() -> int:
+        doc = _service().export(args.memory)
+        out = Path(args.output or f"{args.memory}.memorymesh.json")
+        out.write_text(json.dumps(doc, default=_json_default))
+        console.print(f"memory {args.memory!r}: {doc['counts']['observations']} pieces of evidence written to {out}")
+        return 0
+
+    return _run_service(work)
+
+
+def cmd_import(args) -> int:
+    def work() -> int:
+        doc = json.loads(Path(args.file).read_text())
+        name = args.memory or doc.get("memory")
+        started = time.monotonic()
+        result = _service().import_memory(name, doc, replace=args.replace)
+        console.print(f"memory {name!r}: rebuilt from {result['observations']} pieces of evidence "
+                      f"({result['claims']} claims, {result['subjects']} subjects) in {time.monotonic() - started:.0f} s")
+        return 0
+
+    return _run_service(work)
+
+
+def cmd_delete(args) -> int:
+    def work() -> int:
+        result = _service().delete(args.memory)
+        console.print(f"memory {args.memory!r} deleted: {result['observations']} pieces of evidence, "
+                      f"{result['claims']} claims")
+        return 0
+
+    return _run_service(work)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mm", description="MemoryMesh command line")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -350,6 +422,28 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--memory", default="fleet")
     p.add_argument("--scenario", choices=["fleet", "pytorch", "llamacpp"], help="default: the memory's name, else fleet")
     p.set_defaults(func=cmd_demo)
+
+    p = sub.add_parser("question", help="ask a memory a question in plain words")
+    p.add_argument("question")
+    p.add_argument("--memory", default="fleet")
+    p.add_argument("--no-model", action="store_true", help="never ask the local model, even when the words are not enough")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_question)
+
+    p = sub.add_parser("export", help="write a memory's sources, subjects and evidence to a file")
+    p.add_argument("memory")
+    p.add_argument("-o", "--output", help="default: <memory>.memorymesh.json")
+    p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("import", help="rebuild a memory from an export by replaying its evidence")
+    p.add_argument("file")
+    p.add_argument("--memory", help="name for the rebuilt memory (default: the exported name)")
+    p.add_argument("--replace", action="store_true", help="replace a memory of that name")
+    p.set_defaults(func=cmd_import)
+
+    p = sub.add_parser("delete", help="delete a memory and everything in it")
+    p.add_argument("memory")
+    p.set_defaults(func=cmd_delete)
 
     p = sub.add_parser("init", help="create the database schema")
     p.add_argument("--reset", action="store_true",

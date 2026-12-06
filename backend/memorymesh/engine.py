@@ -97,6 +97,11 @@ class Engine:
             pack = self._tenant_packs[tenant] = self.packs[row["pack"]]
         return pack
 
+    def forget(self, tenant: str) -> None:
+        """Drop what this engine cached about a memory (after deleting it)."""
+        self._tenant_packs.pop(tenant, None)
+        self._sources = {k: v for k, v in self._sources.items() if k[0] != tenant}
+
     def create_tenant(self, tenant: str, pack: str, sources: dict[str, tuple[str, str]],
                       entities: dict[str, EntityDef] | None = None, replace: bool = False) -> None:
         if pack not in self.packs:

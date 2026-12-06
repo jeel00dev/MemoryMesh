@@ -65,7 +65,34 @@ export type Catalog = {
                 thresholds: { counts: number; first_value: number; change: number } }[];
   subjects: { entity: string; name: string; type: string | null; facts: CatalogFact[] }[];
   questions: { claim: string; observation: string; entity: string; attribute: string; value: unknown;
-               source: string; text: string | null; question: string; recorded_at: string }[];
+               source: string; text: string | null; question: string; recorded_at: string;
+               /** The context the report gave, and the dimensions it left out. */
+               context: Context; missing: string[] }[];
+};
+
+/** How `ask` read a question: the verb it ran and its arguments, with display names. */
+export type AskReading = {
+  verb: "recall" | "why" | "history" | "which"; via: "words" | "model"; entity: string | null; name: string | null;
+  attribute: string; label: string; context: Context; member?: string; value?: unknown;
+  true_at: string | null; known_at: string | null;
+};
+export type Suggestion = FactRef & { name: string; label: string };
+export type Asked = {
+  question: string; text: string; understood: AskReading | null; verb?: AskReading["verb"];
+  missing?: "subject" | "attribute" | null; suggestions?: Suggestion[];
+  result?: { answers?: Answer[]; trails?: Trail[]; note?: string; beliefs?: Belief[];
+             subjects?: { entity: string; context: Context; since: string | null }[] };
+};
+export type Remembered = { queued: boolean; inbox?: string; decisions?: Decision[]; observation?: string; status?: string; note?: string };
+export type SettleBody = { entity?: string; attribute?: string; context?: Context; member?: string; value?: unknown;
+                           claim?: string; note?: string };
+
+/** Evidence this window sent itself: live updates about it are not news. */
+export const own = { observations: new Set<string>(), inbox: new Set<string>() };
+const mine = (r: Remembered) => {
+  if (r.observation) own.observations.add(r.observation);
+  if (r.inbox) own.inbox.add(r.inbox);
+  return r;
 };
 
 export type Message = {
@@ -186,8 +213,19 @@ export const api = {
     call<LedgerPage>(`/v1/${m}/ledger?${query({ limit: String(o.limit ?? 60), before: o.before !== undefined ? String(o.before) : undefined,
                                                action: o.actions?.join(","), entity: o.entity, q: o.q })}`),
   remember: (m: string, body: unknown) =>
-    call<{ queued: boolean; inbox?: string; decisions?: Decision[]; observation?: string; status?: string; note?: string }>(
-      `/v1/${m}/remember`, { method: "POST", body: JSON.stringify(body) }),
+    call<Remembered>(`/v1/${m}/remember`, { method: "POST", body: JSON.stringify(body) }).then(mine),
+  /** A question in plain words, read into one of the verbs and answered. */
+  ask: (m: string, q: string) => call<Asked>(`/v1/${m}/ask?${query({ q })}`),
+  /** What you checked: a value that settles a fact, or the context an open question was missing. */
+  settle: (m: string, body: SettleBody) =>
+    call<Remembered>(`/v1/${m}/settle`, { method: "POST", body: JSON.stringify(body) }).then(mine),
+  deleteMemory: (m: string) =>
+    call<{ deleted: string; observations: number; claims: number }>(`/v1/memories/${encodeURIComponent(m)}`, { method: "DELETE" }),
+  exportMemory: (m: string) => call<{ memory: string; counts: { observations: number } } & Record<string, unknown>>(
+    `/v1/memories/${encodeURIComponent(m)}/export`),
+  importMemory: (m: string, doc: unknown) =>
+    call<{ memory: string; observations: number; claims: number; subjects: number }>(
+      `/v1/memories/${encodeURIComponent(m)}/import`, { method: "POST", body: JSON.stringify(doc) }),
 };
 
 /** Live decisions and message updates; returns a function that closes the stream. */

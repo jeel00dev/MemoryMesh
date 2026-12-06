@@ -2,7 +2,7 @@
 
 Conflict-aware, time-aware long-term memory for AI agents. When new information arrives, MemoryMesh decides whether it should **replace, modify, coexist with or reject** what it already holds, and it keeps temporal validity, provenance, evidence strength, disputes, context and dependent conclusions. [Problem statement](docs/problem-statement.md)
 
-**Latest checkpoint 0.6 · 5 December 2026 · interface** · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
+**Latest checkpoint 0.7 · 7 December 2026 · use it end to end** · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
 ![One fact replayed: what was known at noon on Wednesday, before the deploy receipt was amended](docs/images/fact-replay.png)
 
@@ -29,7 +29,7 @@ curl -G localhost:8700/v1/fleet/recall -d entity=pay-api-01 \
   -d attribute=runtime.default_python -d context=env:prod
 ```
 
-The UI's Connect page has the same snippets for Claude Desktop, Cursor and VS Code, and `/docs` serves the OpenAPI reference. `uv run pytest` runs 66 tests, including every decision rule, incremental = full recomputation, and the API and MCP tools; `MM_DEMOS=1 uv run pytest tests/test_demos.py` replays the PyTorch and llama.cpp demos with their expected answers (about two minutes).
+The UI's Connect page has the same snippets for Claude Desktop, Cursor and VS Code, and `/docs` serves the OpenAPI reference. `uv run pytest` runs 70 tests, including every decision rule, incremental = full recomputation, the API and MCP tools, plain-language questions, settling, and export → import round trips; `MM_DEMOS=1 uv run pytest tests/test_demos.py` replays the PyTorch and llama.cpp demos with their expected answers (about two minutes).
 
 ### Command line
 
@@ -43,6 +43,15 @@ uv run mm ask --tenant server-a server-a runtime.default_python --scope env=prod
     --at 2026-03-05T12:00Z                                   # what we know now: 3.10
 uv run mm evolution --tenant server-a server-a runtime.default_python --scope env=prod --at 2026-03-05T12:00Z
 uv run mm log --tenant server-a
+```
+
+Ask in plain words, and keep a memory as a file:
+
+```sh
+uv run mm question "When did the server's default port change?" --memory llamacpp
+uv run mm export llamacpp -o llamacpp.memorymesh.json        # sources, subjects and every piece of evidence
+uv run mm import llamacpp.memorymesh.json --memory llamacpp-copy   # rebuilt by replaying its evidence
+uv run mm delete llamacpp-copy
 ```
 
 ### Free text with a local model (CPU only)
@@ -63,12 +72,13 @@ uv run mm eval-extract --details           # measured agreement with the hand-wr
 
 With the llama.cpp memory loaded and `mm serve` running, open http://localhost:8700:
 
-1. **Overview.** The month's evidence stacked by source (switch to *Outcome* for changed, confirmed, and rejected or paused), the year by day, and *Needs attention*: 36 disputes, 17 open questions and 49 unverified reports, each with its quote. *Contradiction engine.*
-2. **One fact through time.** Search "port" and open *Server · Default port*, then press **Replay**: 8080, a notice in August (planned, not yet true), then 9931 from the October release. The history shows each decision with its rule, with stale docs and chat rejected. *Temporal reasoning, provenance.*
-3. **A dispute.** Open *llama.cpp · Tokens per second* for CPU · Qwen3-30B-A3B Q8_0: two sources of equal weight disagree, both sides are cited, and nothing is overwritten. *Contradictions, context, confidence.*
-4. **Graph.** The *Memories* view draws every fact with the claims wired into it; pick a source to see everything it said. The *Subjects* view shows the links between subjects. *Memory graph, dependencies.*
-5. **Activity.** Every decision with its rule and reason, filtered by changes, confirmations or what needs attention.
-6. **Connect.** Give an agent the same memory over MCP; what it writes appears live.
+1. **Ask.** Press Ctrl K and ask in plain words: *What port does the server use?*, *When did the server's default port change?*, *Why is the CPU benchmark for Qwen3-30B disputed?* The answer comes first, then how the question was read. *Context-aware retrieval.*
+2. **Overview.** The month's evidence stacked by source (switch to *Outcome* for changed, confirmed, and rejected or paused), the year by day, and *Needs attention*: 36 disputes, 17 open questions and 49 unverified reports, each with its quote. *Contradiction engine.*
+3. **One fact through time.** Search "port" and open *Server · Default port*, then press **Replay**: 8080, a notice in August (planned, not yet true), then 9931 from the October release. The history shows each decision with its rule, with stale docs and chat rejected. *Temporal reasoning, provenance.*
+4. **A dispute.** Open *llama.cpp · Tokens per second* for CPU · Qwen3-30B-A3B Q8_0: two sources of equal weight disagree, both sides are cited, and nothing is overwritten. Press **Settle** to record what you checked; the other side stays on record, overruled. An open question (*Which backend does this apply to?*) gets **Answer** in the overview. *Contradictions, context, confidence.*
+5. **Graph.** The *Memories* view draws every fact with the claims wired into it; pick a source to see everything it said. The *Subjects* view shows the links between subjects. *Memory graph, dependencies.*
+6. **Activity.** Every decision with its rule and reason, filtered by changes, confirmations or what needs attention.
+7. **Connect.** Give an agent the same memory over MCP (or run `examples/local_agent.py` with the local model); what it writes appears live, with what was decided.
 
 ## What works now
 
@@ -82,6 +92,10 @@ With the llama.cpp memory loaded and `mm serve` running, open http://localhost:8
 
 - Free-text evidence read by a local 4B model on the CPU. Output is constrained to the domain's schema; any fact whose quote isn't in the message is dropped; dates are resolved in code; results are cached. The model reads, and only the engine decides.
 - One service, three interfaces with the same verbs (remember, recall, why, history, which): a REST API with live decisions over server-sent events, an MCP server for any agent, and a web UI. Errors carry a code and a hint; an optional bearer token protects everything but the health check.
+- Questions in plain words: `ask` (REST, MCP, `mm question` and the search box) reads a question against the memory's own names, attributes, context values and time phrases ("in August" is how the month ended, "what did we think on 1 October" is what was known then), picks recall, why, history or which, and answers in milliseconds. The local model fills in the same form only when the words are not enough, and only names that exist are kept. The answer says how the question was read; without a match it offers the closest facts.
+- Settling by hand: a dispute, an unverified report or an open question can be settled from the interface (or `POST /settle`). What you checked is saved as evidence from you, a built-in curator source at full weight, dated from the start of the conflict, so the dispute is decided at the moment it arose; the other side stays on record, overruled, with its reason. Answering a question files the report under the context you give, as an amendment that keeps its own source and weight: answering does not make it true.
+- Live: evidence an agent writes over MCP appears as it arrives, in a toast that says what was decided and opens the fact. Your own changes and bulk loads stay quiet.
+- A memory is a file: export it, import it anywhere (its evidence is replayed in order, so it decides exactly the same way: a tested property), or delete it after typing its name.
 - The web UI is laid out for scanning. The overview reads top-left to bottom-right: four tiles with one anatomy (number, note, sparkline); a month of days, one bar each, close together and stacked by source, by outcome or by kind of subject (hover a segment for that day's whole stack, step through the months); the year as one square per day under five lifetime numbers (evidence, busiest day, most discussed subject, current and longest streak), where a click shows that day's month; then what needs attention beside what changed last, and sources beside subjects. Facts works like an issue page: a navigator grouped by kind of subject, the answer with both clocks on one time axis (drag the playhead or press Replay to see what was known at any moment), a connected history of every decision with the evidence behind it, and the attribute's properties and rules. Activity pages through every decision on the server, with filters and search. Search with ⌘K or Ctrl K. A dark theme modelled on the Z.ai code editor is the default, with a light one. Green is the accent; states and badges use five colour families (yellow, red, orange, purple and green), and charts use GitHub's own palette (green, purple, orange, blue, yellow and pink, from Primer's dark dimmed and light themes, checked for colour-blind readers). Cards float over a charcoal canvas with long, neutral shadows (no coloured light). Floating controls (tooltips, menus, dialogs, the map's panels) are glass after Apple's Liquid Glass and appear by materialising; things move on quick springs (0.3 to 0.4 s) in the manner of SwiftUI's presets. Any note opens in full: a one-liner shows whole, a long paragraph folds after six lines with "Show all".
 - Relations between subjects are facts like any other: an attribute can point at another subject (an owner team, an API called, a library in the build, an advisory the build is affected by), so the memory holds its own dependency graph and every link follows the same decisions, corrections and removals.
 - A memory map draws the memory as one node scene, in the manner of a large Blender node tree, on one canvas so thousands of nodes stay smooth: far out, named and tinted frames with tiles; closer in, nodes with text. The Memories view has a node for every memory: each fact held now, with the claims about it wired in from its left (planned, pending, needs context, hypothetical, rejected, overruled, corrected, withdrawn, disputed, past values), framed by area and by model family, with the sources in a column of their own; hover or pick a source to see everything it said fan out across the scene. The Subjects view draws every subject and every link between subjects (owner, API called, library in the build). Hover traces, a click opens an inspector, search flies to any node, chips filter states or kinds of link, a minimap shows where you are. A Sources view shows provenance, and each subject opens into its lineage: sources, evidence, facts and the conclusions derived from them.
@@ -96,6 +110,8 @@ Baselines and measurements at scale come next ([checkpoints](docs/architecture.m
 | ![Overview: headline numbers, decisions per day, what needs attention, sources and subjects](docs/images/overview.png) | ![Two probes disagree at equal weight until a deploy receipt settles it](docs/images/fact-dispute-light.png) |
 | **Memory graph** | **One subject's lineage** |
 | ![Who says what about whom, with one source traced](docs/images/graph.png) | ![A wiki page that copies a deploy receipt, and what follows from it](docs/images/graph-lineage.png) |
+| **Ask in plain words** | **Settle a dispute** |
+| ![The search box answers a question: the port was 8080, then 9931 from 9 October](docs/images/ask.png) | ![Two benchmark runs of equal weight disagree; pick what you checked](docs/images/settle.png) |
 | **Activity** | **Connect** |
 | ![Every decision with its rule and reason](docs/images/activity.png) | ![Run it, connect an agent over MCP, or call the API](docs/images/connect.png) |
 
@@ -124,12 +140,13 @@ The same interface on the PyTorch bug hunt (4,715 claims about 795 subjects):
 | [`docs/problem-statement.md`](docs/problem-statement.md) | The hackathon brief and where each requirement is implemented |
 | [`docs/architecture.md`](docs/architecture.md) | Design, semantics, guarantees, scale notes and roadmap |
 | [`docs/research/`](docs/research/problem-and-outcomes.md) | Research checkpoints 0.1 and 0.2 (below), the [efficiency review](docs/research/efficiency-review.md) and the [vector matching check](docs/research/vector-matching.md) |
-| [`backend/memorymesh/`](backend/memorymesh) | The engine (policy, timeline, adjudication, derivation, store, queries) and its interfaces: `service.py` (the verbs), `api.py` (REST and events), `mcp_server.py`, `cli.py` |
+| [`backend/memorymesh/`](backend/memorymesh) | The engine (policy, timeline, adjudication, derivation, store, queries) and its interfaces: `service.py` (the verbs, settling, export and import), `ask.py` (questions in plain words), `api.py` (REST and events), `mcp_server.py`, `cli.py` |
 | [`frontend/`](frontend) | The web UI (overview, facts, memory graph, activity, connection snippets): React and TypeScript, built to `frontend/dist` and served by `mm serve` (`npm run dev` for development on :5173) |
 | [`scenarios/`](scenarios) | Domain packs and replayable scenarios with expected decisions and answers, including the flagship [`fleet-week.yaml`](scenarios/fleet-week.yaml), the real-project [`pytorch-bughunt.yaml`](scenarios/pytorch-bughunt.yaml) (pack [`codebase`](scenarios/packs/codebase.yaml)) and [`llamacpp-year.yaml`](scenarios/llamacpp-year.yaml) (pack [`oss`](scenarios/packs/oss.yaml)); [`heldout/`](scenarios/heldout) messages never used to tune the prompt |
 | [`scripts/build_pytorch_demo.py`](scripts/build_pytorch_demo.py) | Builds the PyTorch scenario from the bug hunt's logs and journals |
 | [`scripts/build_llamacpp_demo.py`](scripts/build_llamacpp_demo.py) | Builds the llama.cpp scenario from a clone's git history (`--repo`, read only), with seeded noise marked as simulated |
 | [`scripts/llm-server.sh`](scripts/llm-server.sh) | Starts the local model server, CPU only by default |
+| [`examples/local_agent.py`](examples/local_agent.py) | A local model as the agent: drives the MCP tools with the model served by `llm-server.sh` |
 | [`backend/tests/`](backend/tests) | Engine, scenario, property, API and MCP tests |
 | [`backend/bench/`](backend/bench) | `smoke.py` (write and read paths on a synthetic fleet), `history_depth.py` (cost against one fact's history), `newest_wins.py` and `vector_identity.py` (baselines for the vector matching check) |
 

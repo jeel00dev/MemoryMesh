@@ -114,7 +114,7 @@ export function FullText({ text, lines = 6, quote = true }: { text: string; line
 
 /* ---------------------------------------------------------------- button */
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "ghost"; size?: "sm" | "md"; icon?: boolean;
+  variant?: "primary" | "secondary" | "ghost" | "danger"; size?: "sm" | "md"; icon?: boolean;
 };
 export function Button({ variant = "secondary", size = "md", icon, className = "", ...rest }: ButtonProps) {
   return <button className={`btn btn-${variant}${size === "sm" ? " btn-sm" : ""}${icon ? " btn-icon" : ""} ${className}`} {...rest} />;

@@ -589,6 +589,18 @@ class Store:
         return self.conn.execute(sql + " ORDER BY entity_id, scope_key", params).fetchall()
 
     # ----------------------------------------------------- views for callers
+    def aliases(self, tenant: str) -> list[tuple[str, str]]:
+        rows = self.conn.execute("SELECT alias, entity_id FROM entity_alias WHERE tenant = %s ORDER BY alias",
+                                 (tenant,)).fetchall()
+        return [(r["alias"], r["entity_id"]) for r in rows]
+
+    def observation_extractors(self, tenant: str) -> dict[str, str]:
+        """How each observation's claims were obtained: 'structured', or the model that read the text."""
+        rows = self.conn.execute(
+            "SELECT observation_id, min(extractor) AS extractor FROM claim WHERE tenant = %s GROUP BY observation_id",
+            (tenant,)).fetchall()
+        return {r["observation_id"]: r["extractor"] for r in rows}
+
     def entities(self, tenant: str) -> list[dict[str, Any]]:
         return self.conn.execute("SELECT id, type, name FROM entity WHERE tenant = %s ORDER BY id", (tenant,)).fetchall()
 
@@ -661,7 +673,7 @@ class Store:
     def open_questions(self, tenant: str) -> list[dict[str, Any]]:
         """Claims set aside because their context is missing."""
         return self.conn.execute(
-            """SELECT c.id, c.observation_id, c.entity_id, c.attribute, c.value, c.status_reason, c.recorded_at,
+            """SELECT c.id, c.observation_id, c.entity_id, c.attribute, c.value, c.scope, c.status_reason, c.recorded_at,
                       o.content, s.name AS source_name
                FROM claim c JOIN observation o ON o.tenant = c.tenant AND o.id = c.observation_id
                JOIN source s ON s.tenant = c.tenant AND s.id = c.source_id

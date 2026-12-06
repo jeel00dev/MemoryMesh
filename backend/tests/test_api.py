@@ -173,7 +173,9 @@ def test_mcp_tools_mirror_the_api(client, dsn):
 
     async def scenario():
         tools = {t.name for t in await server.list_tools()}
-        assert tools == {"catalog", "remember", "recall", "why", "history", "which"}
+        assert tools == {"catalog", "remember", "recall", "why", "history", "which", "ask"}
+        asked = await call("ask", {"question": "Which prod servers run an end-of-life Python?"})
+        assert asked["verb"] == "which" and len(asked["result"]["subjects"]) == 2
         eol = await call("which", {"attribute": "runtime.python_eol", "value": True, "context": {"env": "prod"}})
         assert sorted(s["entity"] for s in eol["subjects"]) == ["batch-01", "ledger-db-01"]
         answer = (await call("recall", {"entity": "search-01", "attribute": "runtime.default_python",
@@ -263,3 +265,132 @@ def test_graph_relations_follow_references_members_and_scope_references(client):
     assert catalog["domain"]["map"]["frame_by"] == {"op": "prefix"}
     specs = {a["name"]: a for a in catalog["attributes"]}
     assert specs["bug.issue"]["ref"] == "issue" and specs["op.verdict"]["scope_refs"] == {"check": "campaign"}
+
+
+# --------------------------------------------------------------- 0.7: ask, settle, export, import, delete
+def test_ask_reads_plain_questions_into_the_verbs(client):
+    def ask(q):
+        r = client.get(f"/v1/{MEMORY}/ask", params={"q": q, "model": False})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    now = ask("What Python does pay-api-01 run in production?")
+    read = now["understood"]
+    assert (now["verb"], read["entity"], read["attribute"], read["context"]) == \
+        ("recall", "pay-api-01", "runtime.default_python", {"env": "prod"})
+    direct = client.get(f"/v1/{MEMORY}/recall", params={"entity": "pay-api-01", "attribute": "runtime.default_python",
+                                                         "context": PROD}).json()
+    assert now["result"]["answers"][0]["value"] == direct["answers"][0]["value"]
+    assert now["text"].startswith("pay-api-01 · Default Python (prod): ")
+
+    then = ask("What was the default Python of pay-api-01 in prod on 2 December 12:00?")
+    assert then["understood"]["true_at"].startswith(WED_NOON[:16]) and then["result"]["answers"][0]["value"] == "3.10"
+
+    fleet = ask("Which prod servers run an end-of-life Python?")
+    assert fleet["verb"] == "which" and sorted(s["entity"] for s in fleet["result"]["subjects"]) == ["batch-01", "ledger-db-01"]
+
+    why = ask("Why is batch-01 on an end-of-life Python?")
+    assert why["verb"] == "why" and why["understood"]["attribute"] == "runtime.python_eol"
+
+    changed = ask("How did the default Python of search-01 in prod change?")
+    held = sorted((b for b in changed["result"]["beliefs"] if b["known_to"] is None and b["status"] == "accepted"),
+                  key=lambda b: b["from"])
+    assert changed["verb"] == "history" and [b["shown"] for b in held] == ["3.11", "3.12"]
+
+    lost = ask("What is the weather on Mars?")
+    assert lost["understood"] is None and lost["text"]
+    r = client.get(f"/v1/{MEMORY}/ask", params={"q": "  "})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "empty_question"
+
+
+def test_settle_decides_a_dispute_confirms_a_report_and_answers_a_question(client):
+    name = "api-settle"
+    created = client.post("/v1/memories", json={"tenant": name, "domain": "fleet-ops", "replace": True, "sources": {
+        "eu": {"kind": "runtime_probe", "name": "Probe EU"}, "us": {"kind": "runtime_probe", "name": "Probe US"}}})
+    assert created.status_code == 200, created.text
+    fact = {"entity": "web-01", "attribute": "runtime.default_python", "context": {"env": "prod"},
+            "since": "2026-12-01T10:00:00Z"}
+    client.post(f"/v1/{name}/remember", json={"source": "eu", "id": "eu-1", "facts": [{**fact, "value": "3.11"}]})
+    client.post(f"/v1/{name}/remember", json={"source": "us", "id": "us-1", "facts": [{**fact, "value": "3.12"}]})
+
+    def answer():
+        r = client.get(f"/v1/{name}/recall", params={"entity": "web-01", "attribute": "runtime.default_python",
+                                                      "context": PROD}).json()
+        return r["answers"][0]
+
+    assert answer()["status"] == "disputed"
+    settled = client.post(f"/v1/{name}/settle", json={"entity": "web-01", "attribute": "runtime.default_python",
+                                                       "context": {"env": "prod"}, "value": "3.12",
+                                                       "note": "Checked on the host."})
+    assert settled.status_code == 200, settled.text
+    after = answer()
+    assert (after["status"], after["value"], after["since"][:16]) == ("accepted", "3.12", "2026-12-01T10:00")
+    assert {e["source_name"] for e in after["evidence"]} == {"You", "Probe US"}
+    history = client.get(f"/v1/{name}/history", params={"entity": "web-01", "attribute": "runtime.default_python",
+                                                         "context": PROD}).json()
+    assert {e["observation"]: e["status"] for e in history["evidence"]}["eu-1"] == "overruled"
+
+    # An open question: the report left out its environment; the answer amends it and keeps its source and weight.
+    asked = client.post(f"/v1/{name}/remember", json={"source": "us", "id": "no-env", "facts": [
+        {"entity": "web-03", "attribute": "runtime.default_python", "value": "3.13"}]}).json()
+    assert asked["decisions"][0]["action"] == "defer"
+    (question,) = client.get(f"/v1/{name}/catalog").json()["questions"]
+    wrong = client.post(f"/v1/{name}/settle", json={"claim": question["claim"], "context": {"region": "eu"}})
+    assert wrong.status_code == 422 and wrong.json()["error"]["code"] == "bad_context"
+    answered = client.post(f"/v1/{name}/settle", json={"claim": question["claim"], "context": {"env": "staging"}})
+    assert answered.status_code == 200, answered.text
+    catalog = client.get(f"/v1/{name}/catalog").json()
+    assert catalog["questions"] == []
+    web3 = client.get(f"/v1/{name}/recall", params={"entity": "web-03", "attribute": "runtime.default_python",
+                                                     "context": "env:staging"}).json()["answers"][0]
+    assert web3["value"] == "3.13" and {e["source_name"] for e in web3["evidence"]} == {"Probe US"}
+
+    # A derived fact is settled through what it follows from; a claim that is no question says so.
+    derived = client.post(f"/v1/{name}/settle", json={"entity": "web-01", "attribute": "runtime.python_eol",
+                                                       "context": {"env": "prod"}, "value": True})
+    assert derived.status_code == 422 and derived.json()["error"]["code"] == "derived"
+    again = client.post(f"/v1/{name}/settle", json={"claim": question["claim"], "context": {"env": "prod"}})
+    assert again.status_code == 409 and again.json()["error"]["code"] == "not_a_question"
+
+
+def test_settle_confirms_an_unverified_report(client):
+    name = "api-settle-code"
+    client.post("/v1/memories", json={"tenant": name, "domain": "codebase", "replace": True,
+                                      "sources": {"reading": {"kind": "code_reading"}}})
+    client.post(f"/v1/{name}/remember", json={"source": "reading", "facts": [
+        {"entity": "bug-4", "attribute": "bug.reproduces", "value": "wrong result", "context": {"torch": "2.11.0"}}]})
+    params = {"entity": "bug-4", "attribute": "bug.reproduces", "context": "torch:2.11.0"}
+    assert client.get(f"/v1/{name}/recall", params=params).json()["answers"][0]["status"] != "accepted"
+    r = client.post(f"/v1/{name}/settle", json={"entity": "bug-4", "attribute": "bug.reproduces",
+                                                 "context": {"torch": "2.11.0"}, "value": "wrong result"})
+    assert r.status_code == 200, r.text
+    confirmed = client.get(f"/v1/{name}/recall", params=params).json()["answers"][0]
+    assert (confirmed["status"], confirmed["value"]) == ("accepted", "wrong result")
+
+
+def test_export_import_rebuilds_the_same_memory_and_delete_removes_it(client):
+    doc = client.get(f"/v1/memories/{MEMORY}/export").json()
+    assert doc["format"] == "memorymesh.export" and len(doc["observations"]) == doc["counts"]["observations"] > 20
+    copy = "api-fleet-copy"
+    r = client.post(f"/v1/memories/{copy}/import", json=doc, params={"replace": True})
+    assert r.status_code == 200, r.text
+
+    def facts(memory):
+        catalog = client.get(f"/v1/{memory}/catalog").json()
+        return {(s["entity"], f["attribute"], tuple(sorted(f["context"].items())), f.get("member")):
+                (f["status"], f["value"], f["since"], f["evidence"]) for s in catalog["subjects"] for f in s["facts"]}
+
+    def decisions(memory):
+        rows = client.get(f"/v1/{memory}/ledger", params={"limit": 500}).json()["decisions"]
+        return sorted((d["observation"], d["claim"] or "", d["action"], d["rule"], d["at"]) for d in rows)
+
+    assert facts(copy) == facts(MEMORY) and decisions(copy) == decisions(MEMORY)
+    assert client.post(f"/v1/memories/{copy}/import", json=doc).json()["error"]["code"] == "exists"
+    assert client.post("/v1/memories/Bad Name/import", json=doc).json()["error"]["code"] == "bad_name"
+    assert client.post("/v1/memories/other/import", json={"format": "x"}).json()["error"]["code"] == "bad_export"
+
+    gone = client.delete(f"/v1/memories/{copy}")
+    assert gone.status_code == 200 and gone.json()["deleted"] == copy
+    assert client.get(f"/v1/{copy}/catalog").json()["error"]["code"] == "unknown_tenant"
+    assert client.delete(f"/v1/memories/{copy}").status_code == 404
+
