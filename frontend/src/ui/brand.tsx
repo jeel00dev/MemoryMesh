@@ -1,6 +1,7 @@
 import {
-  BookOpen, Bot, Boxes, CircleDot, FileCode2, FlaskConical, GitCommitHorizontal, Hammer, MessageSquare, Microscope, NotebookPen,
-  Package, Radar, Rocket, Shuffle, Ticket, User, UserCheck,
+  Activity, BookOpen, Bot, Boxes, CalendarClock, CircleDot, Container, Database, DollarSign, FileCode2, FileSearch, FlaskConical,
+  GitCommitHorizontal, Hammer, Layers, LibraryBig, MessageSquare, Microscope, Network, NotebookPen, Package, Radar, Rocket,
+  ScanSearch, ShieldAlert, ShieldCheck, Shuffle, Siren, Ticket, ToggleRight, User, UserCheck, Users,
 } from "lucide-react";
 import { Tip } from "./kit";
 
@@ -37,6 +38,25 @@ const KINDS: Record<string, { icon: typeof Rocket; label: string }> = {
   code_reading: { icon: FileCode2, label: "Code reading" },
   agent_notes: { icon: NotebookPen, label: "Agent notes" },
   triage_bot: { icon: Bot, label: "Triage bot" },
+  // platform pack
+  service_catalog: { icon: LibraryBig, label: "Service catalog" },
+  deploy_pipeline: { icon: Rocket, label: "Deploy pipeline" },
+  kubernetes: { icon: Container, label: "Kubernetes" },
+  tracing: { icon: Network, label: "Tracing" },
+  sbom_scanner: { icon: ScanSearch, label: "SBOM scanner" },
+  dependency_alerts: { icon: ShieldAlert, label: "Dependency alerts" },
+  monitoring: { icon: Activity, label: "Monitoring" },
+  incident_tracker: { icon: Siren, label: "Incident tracker" },
+  oncall_schedule: { icon: CalendarClock, label: "On-call schedule" },
+  flag_service: { icon: ToggleRight, label: "Feature flags" },
+  terraform: { icon: Layers, label: "Terraform" },
+  schema_registry: { icon: Database, label: "Schema registry" },
+  cost_explorer: { icon: DollarSign, label: "Cost explorer" },
+  directory: { icon: Users, label: "Directory" },
+  security_team: { icon: ShieldCheck, label: "Security team" },
+  postmortem: { icon: FileSearch, label: "Postmortem" },
+  status_page: { icon: Radar, label: "Status page" },
+  cmdb: { icon: Boxes, label: "CMDB" },
 };
 
 export const kindLabel = (kind: string | null | undefined) =>

@@ -372,7 +372,8 @@ class MeshService:
                      for q in self.store.open_questions(tenant)]
         return {
             "tenant": tenant, "clock": row["last_recorded_at"], "counts": self.store.counts(tenant),
-            "domain": {"pack": pack.pack, "version": pack.version, "description": pack.description},
+            "domain": {"pack": pack.pack, "version": pack.version, "description": pack.description,
+                       "map": pack.map.model_dump()},
             "sources": [{"id": s["id"], "name": s["name"], "kind": s["kind"],
                          "authority": pack.source_kinds[s["kind"]].authority} for s in self.store.sources(tenant)],
             "attributes": [{"name": name, "label": spec.label or name.rsplit(".", 1)[-1].replace("_", " ").capitalize(),
@@ -380,6 +381,7 @@ class MeshService:
                             "context": spec.scope_dims, "required_context": spec.required_scope,
                             "derived": spec.derived,
                             "derived_from": [d.premise for d in pack.derivations_to(name)],
+                            "ref": spec.ref, "scope_refs": spec.scope_refs, "relation": spec.relation,
                             # the weight a source needs: to count as support, to set a first value, to change one
                             "thresholds": {"counts": spec.min_authority, "first_value": spec.establish_min,
                                            "change": spec.change_min}}
@@ -413,11 +415,19 @@ class MeshService:
             by_day.setdefault(r["day"].isoformat(), {"day": r["day"].isoformat(), "evidence": 0, "decisions": {}})["evidence"] = r["n"]
         return {"days": sorted(by_day.values(), key=lambda d: d["day"])[-days:]}
 
-    def graph(self, tenant: str) -> dict[str, Any]:
-        """The whole memory as a graph: sources, subjects, and how many claims each source made about each
-        subject, by status. `lineage` expands one subject into its evidence, facts and conclusions."""
+    def graph(self, tenant: str, links: bool = True, relations: bool = True) -> dict[str, Any]:
+        """The whole memory as a graph. `links`: how many claims each source made about each subject, by status
+        (provenance). `relations`: how subjects point to each other in what the memory holds now, from attributes
+        whose values are subjects (an owner, an API called, a library in the build). `lineage` expands one subject
+        into its evidence, facts and conclusions."""
         pack = self._pack(tenant)
         entities = {e["id"]: e for e in self.store.entities(tenant)}
+        out_relations = self._relations(tenant, pack, entities) if relations else []
+        if not links:
+            sources = [{"id": s["id"], "name": s["name"], "kind": s["kind"],
+                        "authority": pack.source_kinds[s["kind"]].authority} for s in self.store.sources(tenant)]
+            subjects = [{"entity": e, "name": r["name"] or e, "type": r["type"]} for e, r in sorted(entities.items())]
+            return {"sources": sources, "subjects": subjects, "links": [], "relations": out_relations}
         links: dict[tuple[str, str], dict[str, Any]] = {}
         for r in self.store.source_subject_links(tenant):
             link = links.setdefault((r["source_id"], r["entity_id"]), {
@@ -429,8 +439,43 @@ class MeshService:
         sources = [{"id": s["id"], "name": s["name"], "kind": s["kind"],
                     "authority": pack.source_kinds[s["kind"]].authority} for s in self.store.sources(tenant)]
         subjects = [{"entity": e, "name": (entities.get(e) or {}).get("name") or e, "type": (entities.get(e) or {}).get("type")}
-                    for e in sorted({e for _, e in links})]
-        return {"sources": sources, "subjects": subjects, "links": list(links.values())}
+                    for e in sorted({e for _, e in links} | {x for r in out_relations for x in (r["from"], r["to"])})]
+        return {"sources": sources, "subjects": subjects, "links": list(links.values()), "relations": out_relations}
+
+    def _relations(self, tenant: str, pack: DomainPack, entities: dict[str, Any]) -> list[dict[str, Any]]:
+        """Subject → subject links in the current beliefs: values and members of `ref` attributes, and scope values
+        of `scope_refs` dimensions. One relation per (from, to, attribute), with the contexts it holds in."""
+        specs = {name: spec for name, spec in pack.attributes.items() if spec.ref or spec.scope_refs}
+        if not specs:
+            return []
+        found: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for b in self.store.current_beliefs_at(tenant, datetime.now(UTC)):
+            spec = specs.get(b["attribute"])
+            if spec is None or b["status"] != "accepted":
+                continue
+            scope = parse_scope_key(b["scope_key"])
+            targets: list[tuple[str, Any]] = []
+            if spec.ref:
+                if spec.cardinality == "many":
+                    if b["value"] is True and b["member"]:
+                        targets.append((b["member"], None))
+                elif isinstance(b["value"], str):
+                    targets.append((b["value"], None))
+            for dim in spec.scope_refs:
+                if scope.get(dim):
+                    targets.append((scope[dim], b["value"]))
+            for target, shown in targets:
+                if target not in entities or target == b["entity_id"]:
+                    continue
+                rel = found.setdefault((b["entity_id"], target, b["attribute"]), {
+                    "from": b["entity_id"], "to": target, "attribute": b["attribute"], "relation": spec.relation or "link",
+                    "contexts": []})
+                context = {k: v for k, v in scope.items() if k not in spec.scope_refs}
+                if context and context not in rel["contexts"]:
+                    rel["contexts"].append(context)
+                if shown is not None and not isinstance(shown, bool):
+                    rel["value"] = shown
+        return list(found.values())
 
     def lineage(self, tenant: str, entity: str) -> dict[str, Any]:
         pack = self._pack(tenant)

@@ -188,6 +188,16 @@ def classify(
             f"{claim.source_kind} (authority {claim.authority}) outweighs {names}, which stays on record as overruled.",
         )
 
+    if current is not None and current.status == "disputed":
+        sides = " vs ".join(show_value(a.value) for a in current.alternatives)
+        return decide(
+            Action.REPLACE,
+            "D-REPLACE-SETTLES-DISPUTE",
+            f"Settles the dispute ({sides}) from {fmt_time(anchor)}: {show(claim, spec)} "
+            f"from {claim.source_kind} (authority {claim.authority}). The disputed period stays on record."
+            + _late_note(claim),
+        )
+
     if spec.cardinality == "many":
         member = claim.key.member
         present_before = current is not None and current.status == "accepted" and current.value is True
@@ -226,15 +236,6 @@ def classify(
         return decide(Action.RECORD, "D-RECORD-HISTORY",
                       f"Fills in {show(claim, spec)} for a period that had no accepted value, from {fmt_time(anchor)}.")
 
-    if current.status == "disputed":
-        sides = " vs ".join(str(a.value) for a in current.alternatives)
-        return decide(
-            Action.REPLACE,
-            "D-REPLACE-SETTLES-DISPUTE",
-            f"Settles the dispute ({sides}) from {fmt_time(anchor)}: {show(claim, spec)} "
-            f"from {claim.source_kind} (authority {claim.authority}). The disputed period stays on record."
-            + _late_note(claim),
-        )
     if same_value(current.value, claim.value):
         return decide(
             Action.CORROBORATE,

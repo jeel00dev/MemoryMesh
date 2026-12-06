@@ -223,6 +223,13 @@ CHECKS = {
                        "the same nightly, with extremal reference inputs: float32 674 ops / 14,548 samples, bfloat16, "
                        "float16, complex64, int32, int8, uint8."),
 }
+# The `check` context of an operator's verdict is the campaign that ran it (a subject, so the graph links them).
+CHECK_CAMPAIGN = {"vmap": "cmp-vmap", "vmap in-place": "cmp-vmap-inplace", "layouts": "cmp-layout", "2.15.0 diff": "cmp-versions",
+                  "2.12.1 diff": "cmp-old", "AVX2 vs scalar": "cmp-cap"}
+# The bug (or known issue) behind an operator's mismatch.
+FINDING = {"roll": "bug-1", "index_fill": "bug-2", "cdist": "cdist-jacrev", "masked.median": "median-stride0", "log2": "bug-7",
+           "take_along_dim": "take-along-dim", "nn.functional.nll_loss": "nll-loss-cl", "kron": "kron-transposed",
+           "linalg.lstsq": "lstsq-empty", "linalg.lstsq.grad_oriented": "lstsq-empty", "linalg.pinv": "pinv-empty"}
 BAD = {"MISMATCH", "INTERNAL", "VALUES"}
 ERR = {"VMAP_ERROR", "VARIANT_ERROR", "harness_error", "old_error_only", "unloadable_in_old", "op_missing_in_old", "timeout"}
 
@@ -345,14 +352,16 @@ def add_operator_events(logs: Path) -> dict[str, dict[str, tuple[str, str]]]:
         claims = []
         for op, (value, quote) in sorted(results[check].items()):
             entity(op, "op")
-            claims.append(claim(op, "op.verdict", value, scope={"check": check}, quote=quote))
+            claims.append(claim(op, "op.verdict", value, scope={"check": CHECK_CAMPAIGN[check]}, quote=quote))
         event(t(when), source, text, claims, eid=f"RUN-{check.replace(' ', '-').replace('.', '')}")
     for check, ops, verdict, when, note in TRIAGE:
         present = [op for op in ops if op in results[check]]
         if not present:
             continue
         event(t(when, 30), "analysis", f"{check}: {', '.join(present)}. {note}",
-              [claim(op, "op.verdict", verdict, scope={"check": check}, quote=note) for op in present])
+              [claim(op, "op.verdict", verdict, scope={"check": CHECK_CAMPAIGN[check]}, quote=note) for op in present]
+              + [claim(op, "op.finding", FINDING[op], quote=note) for op in present
+                 if op in FINDING and verdict in ("new bug", "known issue", "minor", "fixed on nightly")])
     return results
 
 
@@ -410,6 +419,8 @@ def add_story() -> None:
     event(t("11-12 00:45"), "contrib", "Worktrees cdist-forward-ad and node-has-parent-atomic created from 7783ff4; patches written, not built.", [
         claim("patch-88691", "patch.status", "written, unverified", kind="reported"),
         claim("patch-67653", "patch.status", "written, unverified", kind="reported"),
+        claim("patch-88691", "patch.fixes", "#88691", kind="reported"), claim("patch-67653", "patch.fixes", "#67653", kind="reported"),
+        claim("patch-154128", "patch.fixes", "#154128", kind="reported"),
     ])
     event(t("11-12 00:50"), "tsan", "Standalone TSAN harness linked to the 2.12.1 libtorch: data race in Node::topological_nr() from two threads, 4 of 4 runs; with the patched header 0 warnings in 3 of 3.", [
         claim("patch-67653", "patch.suite", "race 4/4 before, 0/3 after", scope={"suite": "TSAN harness, 2.12.1 headers"}),
@@ -567,7 +578,7 @@ def add_hunt_round_one() -> None:
     ])
     event(t("11-16 22:58"), "journal", "First findings of method 1: bugs 1 and 2 confirmed with minimal scripts. Not bugs: as_strided, empty_like / new_empty, resize_.", [
         claim("bug-1", "bug.status", "verified", kind="reported"), claim("bug-2", "bug.status", "verified", kind="reported"),
-        *findings("cmp-vmap", ["bug 1", "bug 2", "#205112"]),
+        *findings("cmp-vmap", ["bug-1", "bug-2", "#205112"]),
     ])
     event(t("11-16 22:59"), "git", "First release with each rule: #95048 'roll: fix batching rule for scalar tensor' (2023-02-19, v2.1.0); #99229 per-sample index_fill loop (2023-04-20, v2.1.0).", [
         claim("bug-1", "bug.introduced_in", "2.1.0 (#95048)"), claim("bug-2", "bug.introduced_in", "2.1.0 (#99229)"),
@@ -584,11 +595,11 @@ def add_hunt_round_one() -> None:
     ], amends="SETUP")
     event(t("11-16 23:10", 10), "github", "The reviewer's cdist report is filed: #205112.", [
         claim("cdist-jacrev", "bug.status", "filed"), claim("cdist-jacrev", "bug.issue", "#205112"),
-        claim("#205112", "issue.state", "open"),
+        claim("#205112", "issue.state", "open"), claim("patch-cdist-vmap", "patch.fixes", "#205112"),
     ])
     event(t("11-16 23:10", 20), "fz-versions", "Release vs nightly on identical OpInfo inputs, five dtypes each against 2.15.0 and 2.12.1: no regression; every difference explained. 2.12.1 only: torch.arange crashed with SIGFPE on one int64 sample.", [
         claim("cmp-versions", "campaign.state", "finished"), claim("cmp-old", "campaign.state", "finished"),
-        *findings("cmp-versions", ["lstsq fixed on nightly", "recorder artifact (masked.*)"]),
+        *findings("cmp-versions", ["lstsq-empty"]),
     ])
     event(t("11-16 23:10", 30), "verify", "linalg.lstsq(A[3,0], B, driver='gels'): 2.15.0 returns zero residuals, nightly returns ||B||^2.", [
         claim("lstsq-empty", "bug.reproduces", "wrong result", scope={"torch": "2.15.0+cpu"}),
@@ -643,7 +654,7 @@ def add_hunt_round_one() -> None:
     ])
     event(t("11-17 03:14"), "fz-vmap-idx", "vmap over x[idx], x[idx] = v and index_put against a loop with different values and index tensors per sample: 13,290 reads, 6,783 writes, 3,082 index_put; 90 mismatches with two root causes.", [
         claim("cmp-vmap-indexing", "campaign.state", "finished"), claim("cmp-vmap-indexing", "campaign.comparisons", 23155),
-        *findings("cmp-vmap-indexing", ["bug 3", "bug 4"]),
+        *findings("cmp-vmap-indexing", ["bug-3", "bug-4"]),
         claim("bug-3", "bug.status", "candidate", kind="reported"), claim("bug-4", "bug.status", "candidate", kind="reported"),
     ])
     event(t("11-17 03:20"), "reading", "Bug 3: the in-place rules index_put__batch_rule (:492) and _index_put_impl__batch_rule (:531) skip maybe_permute_values. Bug 4: handleDimInMultiDimIndexing (TensorIndexing.h:594-600) records a batched 0-dim index as an advanced index since #172806.", [
@@ -702,7 +713,7 @@ def add_hunt_round_one() -> None:
     event(t("11-17 12:09"), "fz-layout", "Mixed-layout campaign restarted with the fixed harness.", [claim("cmp-layout", "campaign.state", "running")])
     event(t("11-17 12:19", 50), "fz-layout", "Mixed-layout campaign finished: five runs, 169,173 comparisons.", [
         claim("cmp-layout", "campaign.state", "finished"), claim("cmp-layout", "campaign.comparisons", 169173),
-        *findings("cmp-layout", ["#205063", "#175084", "take_along_dim"]),
+        *findings("cmp-layout", ["#205063", "#175084", "take-along-dim"]),
     ])
     event(t("11-17 12:20"), "verify", "torch.median / nanmedian with stride 0 along dim: wrong values and out-of-bounds reads; nanmedian of 20M expanded copies of 1.5 segfaults (exit 139).", [
         claim("median-stride0", "bug.reproduces", "wrong result and crash", scope={"torch": "2.16.0.dev20261116+cpu"}),
@@ -732,12 +743,12 @@ def add_hunt_round_one() -> None:
     ])
     event(t("11-17 12:27"), "fz-mathbits", "Lazy conjugate / negative bits: 99 checks on ops that skip the math-bit fallback and on paths outside the dispatcher; 96 fine. DLPack export drops the negative bit; to_dlpack also drops the conjugate bit.", [
         claim("cmp-mathbits", "campaign.state", "finished"), claim("cmp-mathbits", "campaign.comparisons", 99),
-        *findings("cmp-mathbits", ["bug 6"]),
+        *findings("cmp-mathbits", ["bug-6"]),
         claim("bug-6", "bug.status", "candidate", kind="reported"), claim("bug-6", "bug.kind", "silent wrong result"),
     ])
     event(t("11-17 12:29", 30), "fz-cap", "Scalar vs AVX2 kernels finished: 7 dtypes. Differences: complex log2 (bug 7), square overflow, last-bit rounding for integer inputs, uninitialized memory.", [
         claim("cmp-cap", "campaign.state", "finished"), claim("cmp-cap", "campaign.comparisons", 14548),
-        *findings("cmp-cap", ["bug 7"]),
+        *findings("cmp-cap", ["bug-7"]),
         claim("bug-7", "bug.status", "candidate", kind="reported"),
     ])
     event(t("11-17 12:31"), "verify", "take_along_dim(x, idx) without dim raises 'view size is not compatible' when x or idx is non-contiguous, on all four versions.", [
@@ -843,7 +854,7 @@ def add_hunt_round_one() -> None:
     ])
     event(t("11-18 23:46"), "fz-linalg", "Linalg flags rerun with the ldl_solve case excluded and a harness bug fixed: 6,876 valid calls, one mismatch (the documented vector-batch case of solve).", [
         claim("cmp-linalg", "campaign.state", "finished"), claim("cmp-linalg", "campaign.comparisons", 6876),
-        *findings("cmp-linalg", ["bug 8"]),
+        *findings("cmp-linalg", ["bug-8"]),
     ])
     event(t("11-18 23:46", 30), "journal", "Suggested order to file: 8, 3, 4, 6, 2, 7, 1. Each is a separate root cause, so one issue each.", [
         claim(b, "bug.status", "filed", kind="planned", since=t(f"11-{day} 10:00"))

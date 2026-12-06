@@ -54,7 +54,7 @@ READ   (index lookups; no language model on the structured path)
 | `scenario.py`, `cli.py` | Replayable scenarios with expected outcomes; the `mm` command |
 | `service.py` | The verbs every interface shares (remember, recall, why, history, which, catalog, lineage, ledger), errors with hints, and the inbox reader for text-only evidence |
 | `api.py`, `mcp_server.py` | REST API with server-sent events and the bundled UI; MCP server over stdio |
-| `frontend/` | Web UI (React, TypeScript): overview, facts with the two-lane time chart, memory graph (whole memory and per-subject lineage), activity log, connection snippets |
+| `frontend/` | Web UI (React, TypeScript): overview, facts with a history timeline and the two-lane time chart, the memory map (canvas, every subject and link), provenance boards and per-subject lineage, activity log, connection snippets |
 
 ## 4. Data model
 
@@ -119,6 +119,17 @@ All three work when evidence arrives out of order. An original that arrives afte
 ### 5.6 Context and multi-valued attributes
 
 An attribute declares its context dimensions (for example `env`) and which are required. A claim missing a required dimension is set aside with a question ("which environment?") instead of being guessed. A question that leaves context out gets one qualified answer per matching context. Multi-valued attributes such as installed versions track each member separately, so 3.10 and 3.12 coexist until one is removed.
+
+### 5.6a Relations between subjects
+
+Facts can point at other subjects. An attribute with `ref` holds the id of another subject (an owner team, the cluster
+a service runs on); for a multi-valued attribute each member is one (the APIs a service calls, the advisories it is
+vulnerable to). `scope_refs` marks context dimensions whose values are subjects: `service.library` keyed by
+`library: requests` holds the version of that library in the build, and links the service to the library. Relations
+are not stored separately: `GET /v1/{memory}/graph` reads them from the current beliefs, so they follow every decision,
+correction and removal like any other fact, and the dependency structure the brief asks for is the memory itself. A
+pack's `map` section says how the UI lays the graph out (frames by owning team or by namespace, column order,
+headline facts per kind); the engine never reads it.
 
 ### 5.7 Derived conclusions
 
@@ -227,7 +238,7 @@ How to read this table:
 | 0.3 | Core engine, bitemporal store, decisions, derived conclusions, scenarios, CLI | Done |
 | 0.4 | Free-text extraction with a local 4B model on the CPU, deterministic guards, date resolution, entity matching, extraction cache, measured evaluation with a held-out set | Done |
 | 0.5 | Incremental write path: checkpoints, evidence links, range-limited beliefs and derived conclusions, differential test against full recomputation. Research: [efficiency review](research/efficiency-review.md), [vector matching check](research/vector-matching.md) | Done |
-| **0.6** | REST API with live events, MCP server, web UI (overview, facts on a two-lane time chart with replay, memory graph with per-subject lineage, activity log, connection snippets), flagship fleet-operations scenario | **Done** |
+| **0.6** | REST API with live events, MCP server, web UI (overview, facts with a history timeline and a two-lane time chart with replay, a memory map of every subject and link, provenance boards and per-subject lineage, activity log, connection snippets); relations between subjects; three demos: fleet operations (tutorial), a real PyTorch bug hunt (4,715 claims), and a 13-team engineering organisation (13,007 claims, 830 subjects) | **Done** |
 | 0.7 | Baselines (naive retrieval, newest-wins, full context), accuracy, cost and latency at scale | Next |
 | 1.0 | Hackathon submission | Planned |
 

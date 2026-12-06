@@ -15,8 +15,9 @@ docker compose up -d                       # PostgreSQL 18 on 127.0.0.1:5433
 (cd frontend && npm install && npm run build)
 cd backend && uv sync
 uv run mm init                             # create the schema (after upgrading from 0.4: mm init --reset)
+uv run mm demo --memory platform           # a 13-team engineering organisation: 2,001 pieces of evidence, 13,007 claims, 830 subjects (about 90 s)
+uv run mm demo --memory pytorch            # a real bug hunt in PyTorch: 180 pieces of evidence, 4,715 claims, 795 subjects (about 40 s)
 uv run mm demo --memory fleet              # one week of fleet operations: 22 pieces of evidence, 10 servers
-uv run mm demo --memory pytorch            # a real bug hunt in PyTorch: 180 pieces of evidence, 4,696 claims, 795 subjects (about 35 s)
 uv run mm serve                            # UI, API and live events on http://localhost:8700
 ```
 
@@ -28,7 +29,7 @@ curl -G localhost:8700/v1/fleet/recall -d entity=pay-api-01 \
   -d attribute=runtime.default_python -d context=env:prod
 ```
 
-The UI's Connect page has the same snippets for Claude Desktop, Cursor and VS Code, and `/docs` serves the OpenAPI reference. `uv run pytest` runs 64 tests, including every decision rule, incremental = full recomputation, a replay of both demos with their expected answers, and the API and MCP tools.
+The UI's Connect page has the same snippets for Claude Desktop, Cursor and VS Code, and `/docs` serves the OpenAPI reference. `uv run pytest` runs 64 tests, including every decision rule, incremental = full recomputation, and the API and MCP tools; `MM_DEMOS=1 uv run pytest tests/test_demos.py` replays the two large demos with their expected answers (about two minutes).
 
 ### Command line
 
@@ -71,8 +72,10 @@ uv run mm eval-extract --details           # measured agreement with the hand-wr
 - Free-text evidence read by a local 4B model on the CPU. Output is constrained to the domain's schema; any fact whose quote isn't in the message is dropped; dates are resolved in code; results are cached. The model reads, and only the engine decides.
 - One service, three interfaces with the same verbs (remember, recall, why, history, which): a REST API with live decisions over server-sent events, an MCP server for any agent, and a web UI. Errors carry a code and a hint; an optional bearer token protects everything but the health check.
 - The web UI is laid out for scanning. The overview reads top-left to bottom-right: four tiles with one anatomy (number, note, sparkline), decisions per day (hover a segment for its count and share of the day), then what needs attention beside what changed last, and sources beside subjects. Facts works like an issue page: a navigator grouped by kind of subject, the answer with both clocks on one time axis (drag the playhead or press Replay to see what was known at any moment), a connected history of every decision with the evidence behind it, and the attribute's properties and rules. Activity pages through every decision on the server, with filters and search. Search with ⌘K or Ctrl K. A dark theme modelled on the Z.ai code editor is the default, with a light one.
-- A memory graph at two levels, drawn as a node board like Blender's node editor (pan, zoom, drag nodes). The whole memory shows which sources made claims about which subjects, coloured by what became of them; a large memory is shown as kinds of source and kinds of subject, each opening into its own board. Each subject opens into its lineage: sources, evidence (oldest first), facts and the conclusions derived from them, with copies, amendments and withdrawals wired between pieces of evidence. Hovering a node traces everything it feeds and everything it rests on.
+- Relations between subjects are facts like any other: an attribute can point at another subject (an owner team, an API called, a library in the build, an advisory the build is affected by), so the memory holds its own dependency graph and every link follows the same decisions, corrections and removals.
+- A memory map draws every subject and every link as one node scene, in the manner of a large Blender node tree: frames by owning team (or namespace), nodes with their headline facts, noodles coloured by kind of link. It is drawn on one canvas, so 830 subjects and 3,337 links stay smooth: far out, frames and tiles; closer in, nodes with text. Hover traces a subject's links, a click opens an inspector, search flies to any subject, chips filter kinds of link, a minimap shows where you are. A Sources view shows provenance (which sources said what about which kinds of subject), and each subject opens into its lineage: sources, evidence, facts and the conclusions derived from them.
 - A flagship scenario, `scenarios/fleet-week.yaml`: a week on call for 10 servers, 22 pieces of evidence that exercise every decision type, and 15 questions with expected answers.
+- A month in an engineering organisation, `scenarios/platform-month.yaml` (`scripts/build_platform_demo.py`, seeded): "Northwind", a fictional retailer modelled on Backstage's software catalog with 13 teams, 96 people, 120 services, 164 APIs, 36 datastores, 48 Kafka topics, 50 libraries, 24 security advisories, 12 clusters, 151 feature flags, 72 alert rules and 30 incidents, from 9 November to 6 December 2026. 26 sources observe it the way real systems do: deploy receipts and Kubernetes report what runs, scanners report builds, the CMDB is a week behind, the wiki is months old, chat is often right and sometimes wrong or vague, tickets announce plans. Scripted on top: a reorg, a critical library advisory on which two scanners disagree, a payments SEV1 whose cause only the postmortem names (it corrects what was believed about the past), an amended deploy receipt, a swapped on-call shift, a withdrawn ticket, on-call rotations scheduled ahead. 13,007 claims; twelve questions with expected answers.
 - A real project, `scenarios/pytorch-bughunt.yaml`: eight days of an agent hunting bugs and preparing fixes in the PyTorch repository (11 to 19 November 2026), built from that work's own logs and journals by `scripts/build_pytorch_demo.py`. Six fuzzing campaigns over 703 operators, 21 bugs and findings, 33 upstream issues, 4 patches, the local build and four environments: 4,696 claims from 27 sources. It shows what memory has to handle in real work: a release number corrected by the journal that stated it, issues the tracker shows open that git history proves fixed since July (late evidence revises the past), an issue closed as fixed whose fix was reverted, a bug that differs by CPU capability (context), a build that only reading the source says is affected (kept, unverified), a stale build tree and a stopped campaign flagged by rules, and a filed report that still breaks a project rule.
 
 Baselines and measurements at scale come next ([checkpoints](docs/architecture.md#9-checkpoints)). Why the engine keys facts instead of matching them by vector similarity: [vector matching check](docs/research/vector-matching.md).
@@ -85,11 +88,19 @@ Baselines and measurements at scale come next ([checkpoints](docs/architecture.m
 | **Activity** | **Connect** |
 | ![Every decision with its rule and reason](docs/images/activity.png) | ![Run it, connect an agent over MCP, or call the API](docs/images/connect.png) |
 
-The same interface on the PyTorch bug hunt (4,696 claims about 795 subjects):
+The engineering organisation (13,007 claims about 830 subjects): the memory map, and one subject traced.
 
-| Overview, hovering one day's confirmations | The whole memory: kinds of source to kinds of subject |
+| The memory map: 13 team frames and shared infrastructure, 3,337 links | payment-gateway traced: what it calls, runs on, depends on |
 |---|---|
-| ![Overview of the PyTorch memory with a chart segment hovered](docs/images/pytorch-chart-hover.png) | ![Eleven kinds of source wired to eight kinds of subject](docs/images/pytorch-graph.png) |
+| ![830 subjects in 17 frames with every link between them](docs/images/platform-map.png) | ![One service selected: its links lit, the inspector open](docs/images/platform-map-trace.png) |
+| **Overview** | **The postmortem corrects the past** |
+| ![Overview of the engineering organisation](docs/images/platform-overview.png) | ![A connection pool that was 5 for 85 minutes, learned three days later](docs/images/platform-late-evidence.png) |
+
+The same interface on the PyTorch bug hunt (4,715 claims about 795 subjects):
+
+| Overview, hovering one day's confirmations | The memory map: operators, campaigns, bugs, issues |
+|---|---|
+| ![Overview of the PyTorch memory with a chart segment hovered](docs/images/pytorch-chart-hover.png) | ![703 operators framed by namespace, wired to the campaigns that checked them and the bugs they exposed](docs/images/pytorch-graph.png) |
 | **Late evidence corrects the past** | **The history of one fact** |
 | ![Git history proves an issue fixed since July, correcting what the journal recorded](docs/images/pytorch-late-evidence.png) | ![The local build tree: running, stopped for low memory, finished, stale, stopped again](docs/images/pytorch-history.png) |
 
@@ -104,6 +115,7 @@ The same interface on the PyTorch bug hunt (4,696 claims about 795 subjects):
 | [`frontend/`](frontend) | The web UI (overview, facts, memory graph, activity, connection snippets): React and TypeScript, built to `frontend/dist` and served by `mm serve` (`npm run dev` for development on :5173) |
 | [`scenarios/`](scenarios) | Domain packs and replayable scenarios with expected decisions and answers, including the flagship [`fleet-week.yaml`](scenarios/fleet-week.yaml) and the real-project [`pytorch-bughunt.yaml`](scenarios/pytorch-bughunt.yaml) (pack [`codebase`](scenarios/packs/codebase.yaml)); [`heldout/`](scenarios/heldout) messages never used to tune the prompt |
 | [`scripts/build_pytorch_demo.py`](scripts/build_pytorch_demo.py) | Builds the PyTorch scenario from the bug hunt's logs and journals |
+| [`scripts/build_platform_demo.py`](scripts/build_platform_demo.py) | Builds the engineering-organisation scenario (seeded simulation; pack [`platform`](scenarios/packs/platform.yaml)) |
 | [`scripts/llm-server.sh`](scripts/llm-server.sh) | Starts the local model server, CPU only by default |
 | [`backend/tests/`](backend/tests) | Engine, scenario, property, API and MCP tests |
 | [`backend/bench/`](backend/bench) | `smoke.py` (write and read paths on a synthetic fleet), `history_depth.py` (cost against one fact's history), `newest_wins.py` and `vector_identity.py` (baselines for the vector matching check) |

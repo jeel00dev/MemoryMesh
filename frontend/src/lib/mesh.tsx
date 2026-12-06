@@ -1,13 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, contextParam, listen, type Catalog, type Decision, type FactRef, type Message } from "../api";
 import { useToast } from "../ui/kit";
-import { attr, firstSentence, iso, ms, setLabels } from "./format";
+import { attr, firstSentence, iso, ms, setLabels, setNames } from "./format";
 
 export type Page = "overview" | "facts" | "graph" | "activity" | "connect";
 export type Theme = "system" | "light" | "dark";
 /** `filter` narrows the Facts list: "attention", "disputed", "derived" or "type:<type>". */
 export type Route = { memory: string | null; page: Page; fact: FactRef | null; t: number | null; k: number | null;
-                      subject: string | null; filter: string | null };
+                      subject: string | null; filter: string | null; view: string | null };
 
 const PAGES: Page[] = ["overview", "facts", "graph", "activity", "connect"];
 
@@ -27,7 +27,7 @@ function parse(hash: string): Route {
   return {
     memory: memory || null, page: PAGES.includes(page as Page) ? (page as Page) : "overview", fact,
     t: p.get("t") ? ms(p.get("t")) : null, k: p.get("k") ? ms(p.get("k")) : null,
-    subject: p.get("subject"), filter: p.get("filter"),
+    subject: p.get("subject"), filter: p.get("filter"), view: p.get("view"),
   };
 }
 function format(r: Route): string {
@@ -42,6 +42,7 @@ function format(r: Route): string {
   }
   if (r.page === "facts" && r.filter) p.set("filter", r.filter);
   if (r.page === "graph" && r.subject) p.set("subject", r.subject);
+  if (r.page === "graph" && r.view) p.set("view", r.view);
   const q = p.toString();
   return `#/${r.memory ?? ""}/${r.page}${q ? `?${q}` : ""}`;
 }
@@ -56,7 +57,7 @@ type Mesh = {
   /** null means "now": follow the latest clock as new evidence arrives. */
   setTimes: (t: number | null, k: number | null) => void;
   /** The graph page: the whole memory (null) or one subject's lineage. */
-  openGraph: (subject: string | null) => void;
+  openGraph: (subject: string | null, view?: string | null) => void;
   memories: string[] | null;
   /** Re-read the list of memories (after creating one). */
   reload: () => void;
@@ -135,7 +136,8 @@ export function MeshProvider({ children }: { children: ReactNode }) {
       setMemories(names);
       setProblem(null);
       setRoute((cur) => {
-        const chosen = cur.memory && names.includes(cur.memory) ? cur.memory : names.includes("fleet") ? "fleet" : names[0] ?? null;
+        const preferred = ["platform", "pytorch", "fleet"].find((n) => names.includes(n));
+        const chosen = cur.memory && names.includes(cur.memory) ? cur.memory : preferred ?? names[0] ?? null;
         const next = { ...cur, memory: chosen };
         window.history.replaceState(null, "", format(next));
         return next;
@@ -146,7 +148,7 @@ export function MeshProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(() => {
     if (!memory) return;
-    api.catalog(memory).then((c) => { setLabels(c.attributes); setCatalog(c); setProblem(null); })
+    api.catalog(memory).then((c) => { setLabels(c.attributes); setNames(c.subjects); setCatalog(c); setProblem(null); })
       .catch((e: ApiError) => setProblem(e.message));
   }, [memory]);
   useEffect(() => { setCatalog(null); refresh(); }, [refresh]);
@@ -182,10 +184,10 @@ export function MeshProvider({ children }: { children: ReactNode }) {
     openFact: (f, t = null, k = null) => navigate({ ...route, page: "facts", fact: f, t, k }, true),
     openFacts: (filter) => navigate({ ...route, page: "facts", fact: null, t: null, k: null, filter }, true),
     setTimes: (t, k) => navigate({ ...route, t, k }, false),
-    openGraph: (subject) => navigate({ ...route, page: "graph", subject }, true),
+    openGraph: (subject, view = null) => navigate({ ...route, page: "graph", subject, view }, true),
     memories,
     reload: loadMemories,
-    setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null, subject: null, filter: null }, true),
+    setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null, subject: null, filter: null, view: null }, true),
     catalog, refresh, bump: () => { setVersion((v) => v + 1); refresh(); }, problem, model, version, decisions, inbox,
     theme, setTheme, remember, setRemember, palette, setPalette,
   }), [route, navigate, memories, loadMemories, catalog, refresh, problem, model, version, decisions, inbox, theme, setTheme, remember, palette]);

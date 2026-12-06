@@ -68,7 +68,7 @@ export function OverviewPage() {
     if (!memory) return;
     let live = true;
     api.activity(memory, 60).then((r) => live && setDays(r.days)).catch(() => live && setDays([]));
-    api.graph(memory).then((g) => live && setGraph(g)).catch(() => live && setGraph(null));
+    api.graph(memory, { relations: false }).then((g) => live && setGraph(g)).catch(() => live && setGraph(null));
     return () => { live = false; };
   }, [memory, version]);
 
@@ -92,7 +92,7 @@ export function OverviewPage() {
   );
 }
 
-/** Every calendar day from the first active day to the last, so quiet days show as gaps (the last 21 at most). */
+/** Every calendar day from the first active day to the last, so quiet days show as gaps (the last 31 at most). */
 function calendar(days: ActivityDay[]): { t: number; day: ActivityDay }[] {
   if (!days.length) return [];
   const byDay = new Map(days.map((d) => [d.day, d]));
@@ -101,7 +101,7 @@ function calendar(days: ActivityDay[]): { t: number; day: ActivityDay }[] {
     const key = new Date(t).toISOString().slice(0, 10);
     out.push({ t, day: byDay.get(key) ?? { day: key, evidence: 0, decisions: {} } });
   }
-  return out.slice(-21);
+  return out.slice(-31);
 }
 
 /* ----------------------------------------------------------------- tiles */
@@ -189,8 +189,11 @@ function ActivityCard({ series }: { series: { t: number; day: ActivityDay }[] })
   const H = 248, top = 24, bottom = 30, left = 44, right = 12;
   const plotH = H - top - bottom, plotW = Math.max(160, width - left - right);
   const totals = series.map((s) => SERIES.reduce((n, x) => n + sumOf(s.day, x.actions), 0));
-  const step = niceStep(Math.max(...totals, 1));
-  const max = Math.ceil(Math.max(...totals, 1) / step) * step;
+  // One day far above the rest (an initial import) would flatten every other day: it is drawn broken, with its true total.
+  const ranked = [...totals].sort((a, b) => b - a);
+  const ceiling = ranked.length > 3 && ranked[0] > 3 * ranked[1] ? ranked[1] * 1.3 : Infinity;
+  const step = niceStep(Math.min(Math.max(...totals, 1), ceiling));
+  const max = Math.ceil(Math.min(Math.max(...totals, 1), ceiling) / step) * step;
   const y = (v: number) => top + plotH - (v / max) * plotH;
   const slot = plotW / Math.max(1, series.length);
   const barW = Math.min(28, slot * 0.5);
@@ -199,13 +202,15 @@ function ActivityCard({ series }: { series: { t: number; day: ActivityDay }[] })
   const all = SERIES.map((x) => ({ ...x, total: series.reduce((n, s) => n + sumOf(s.day, x.actions), 0) }));
 
   // Stack bottom-up; every segment keeps at least 2px so a single decision stays visible and hoverable.
-  const bars = series.map((s) => {
+  // A broken bar keeps its proportions but stops just under the top of the plot.
+  const bars = series.map((s, i) => {
     let acc = top + plotH;
     const segs: Seg[] = [];
+    const squeeze = totals[i] > max ? (plotH - 6) / ((totals[i] / max) * plotH) : 1;
     for (const x of SERIES) {
       const n = sumOf(s.day, x.actions);
       if (!n) continue;
-      const h = Math.max(2, (n / max) * plotH);
+      const h = Math.max(2, (n / max) * plotH * squeeze);
       segs.push({ series: x, n, y0: acc, y1: acc - h });
       acc -= h;
     }
@@ -253,6 +258,11 @@ function ActivityCard({ series }: { series: { t: number; day: ActivityDay }[] })
                     </g>
                   );
                 })}
+                {totals[i] > max && (
+                  <g className="bar-break" aria-hidden="true">
+                    <path d={`M${cx(i) - barW / 2 - 3},${top + 22} l${barW + 6},-6 M${cx(i) - barW / 2 - 3},${top + 28} l${barW + 6},-6`} />
+                  </g>
+                )}
                 {totals[i] > 0 && <text x={cx(i)} y={(bars[i].at(-1)?.y1 ?? y(totals[i])) - 8} textAnchor="middle" className="bar-total">{compact(totals[i])}</text>}
                 {(series.length <= 12 || i % Math.ceil(series.length / 12) === 0) && (
                   <text x={cx(i)} y={H - 9} textAnchor="middle" className="axis">{dayOf(s.t).replace(/ \w+$/, "")}</text>

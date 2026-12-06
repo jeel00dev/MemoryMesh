@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEMOS = {
     "fleet": ROOT / "scenarios" / "fleet-week.yaml",  # one week of on-call memory for ten servers
     "pytorch": ROOT / "scenarios" / "pytorch-bughunt.yaml",  # eight days of a real bug hunt in PyTorch
+    "platform": ROOT / "scenarios" / "platform-month.yaml",  # four weeks of a 12-team product engineering organisation
 }
 DEMO = DEMOS["fleet"]
 
@@ -187,9 +188,10 @@ def create_app(dsn: str | None = None, packs_dir: Path | None = None, ui_dir: Pa
         return m.activity(tenant, days)
 
     @app.get("/v1/{tenant}/graph", tags=["memory"], dependencies=guard)
-    def graph(m: Mesh, tenant: str) -> dict:
-        """The whole memory as a graph: which sources made how many claims about which subjects, by status."""
-        return m.graph(tenant)
+    def graph(m: Mesh, tenant: str, links: bool = True, relations: bool = True) -> dict:
+        """The whole memory as a graph: which sources made how many claims about which subjects, by status
+        (`links`), and how subjects point to each other in what the memory holds now (`relations`)."""
+        return m.graph(tenant, links=links, relations=relations)
 
     @app.get("/v1/{tenant}/lineage", tags=["memory"], dependencies=guard)
     def lineage(m: Mesh, tenant: str, entity: str) -> dict:

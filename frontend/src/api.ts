@@ -57,10 +57,11 @@ export type CatalogFact = {
 export type Catalog = {
   tenant: string; clock: string | null;
   counts: { observations: number; claims: number; decisions: number; subjects: number };
-  domain: { pack: string; version: string; description: string };
+  domain: { pack: string; version: string; description: string; map?: MapSpec };
   sources: { id: string; name: string; kind: string; authority: number }[];
   attributes: { name: string; label: string; entity_type: string | null; description: string; cardinality: string; context: string[];
                 required_context: string[]; derived: boolean; derived_from: string[];
+                ref?: string | null; scope_refs?: Record<string, string>; relation?: string | null;
                 thresholds: { counts: number; first_value: number; change: number } }[];
   subjects: { entity: string; name: string; type: string | null; facts: CatalogFact[] }[];
   questions: { claim: string; observation: string; entity: string; attribute: string; value: unknown;
@@ -90,11 +91,18 @@ export type ActivityDay = { day: string; evidence: number; decisions: Record<str
 
 export type LedgerPage = { decisions: Decision[]; counts: Record<string, number>; inbox: Message[] };
 
+export type Relation = { from: string; to: string; attribute: string; relation: string; contexts: Context[]; value?: unknown };
+
 export type MemoryGraph = {
   sources: { id: string; name: string; kind: string; authority: number }[];
   subjects: { entity: string; name: string; type: string | null }[];
   links: { source: string; entity: string; claims: number; statuses: Record<string, number>; last_recorded: string }[];
+  /** Subject → subject links in what the memory holds now (owners, APIs called, libraries in a build, ...). */
+  relations: Relation[];
 };
+
+export type MapSpec = { frame_type: string | null; frame_by: Record<string, string[] | "prefix">; columns: string[]; shared: string[];
+                        headline: Record<string, string[]>; groups?: Record<string, string[]> };
 
 export type Which = { attribute: string; value: unknown; context: Context; true_at: string; known_at: string;
                       subjects: { entity: string; context: Context; since: string }[] };
@@ -144,7 +152,8 @@ export const api = {
   which: (m: string, attribute: string, value: string, context: Context, trueAt?: string, knownAt?: string) =>
     call<Which>(`/v1/${m}/which?${query({ attribute, value, context: contextParam(context), true_at: trueAt, known_at: knownAt })}`),
   lineage: (m: string, entity: string) => call<Lineage>(`/v1/${m}/lineage?${query({ entity })}`),
-  graph: (m: string) => call<MemoryGraph>(`/v1/${m}/graph`),
+  graph: (m: string, o: { links?: boolean; relations?: boolean } = {}) =>
+    call<MemoryGraph>(`/v1/${m}/graph?${query({ links: o.links === false ? "false" : undefined, relations: o.relations === false ? "false" : undefined })}`),
   activity: (m: string, days = 30) => call<{ days: ActivityDay[] }>(`/v1/${m}/activity?days=${days}`),
   /** Decisions newest first: page back with `before`, filter by actions, subject or words. */
   ledger: (m: string, o: { limit?: number; before?: number; actions?: string[]; entity?: string; q?: string } = {}) =>

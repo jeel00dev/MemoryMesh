@@ -208,3 +208,32 @@ def test_unverified_facts_say_why_and_an_amendment_answers_an_open_question(clie
 def test_demo_endpoint_names_its_demos(client):
     r = client.post("/v1/memories/elsewhere/demo", params={"scenario": "nope"})
     assert r.status_code == 404 and r.json()["error"]["code"] == "unknown_demo"
+
+
+def test_graph_relations_follow_references_members_and_scope_references(client):
+    name = "api-platform"
+    created = client.post("/v1/memories", json={"tenant": name, "domain": "platform", "replace": True, "sources": {
+        "catalog": {"kind": "service_catalog"}, "sbom": {"kind": "sbom_scanner"}, "traces": {"kind": "tracing"}}})
+    assert created.status_code == 200, created.text
+    client.post(f"/v1/{name}/remember", json={"source": "catalog", "facts": [
+        {"entity": "checkout", "attribute": "team.channel", "value": "#team-checkout"},
+        {"entity": "checkout-api", "attribute": "service.owner", "value": "checkout"},
+        {"entity": "cart", "attribute": "service.owner", "value": "checkout"},
+        {"entity": "cart.v2", "attribute": "api.provider", "value": "cart"}]})
+    client.post(f"/v1/{name}/remember", json={"source": "traces", "facts": [
+        {"entity": "checkout-api", "attribute": "service.consumes_api", "value": "cart.v2"}]})
+    client.post(f"/v1/{name}/remember", json={"source": "sbom", "facts": [
+        {"entity": "requests", "attribute": "library.ecosystem", "value": "PyPI"},
+        {"entity": "checkout-api", "attribute": "service.library", "value": "2.33.1", "context": {"library": "requests"}}]})
+    graph = client.get(f"/v1/{name}/graph", params={"links": "false"}).json()
+    assert graph["links"] == []
+    found = {(r["from"], r["to"], r["attribute"]): r for r in graph["relations"]}
+    assert found[("checkout-api", "checkout", "service.owner")]["relation"] == "ownership"
+    assert found[("checkout-api", "cart.v2", "service.consumes_api")]["relation"] == "dependency"
+    assert found[("cart.v2", "cart", "api.provider")]["relation"] == "provides"
+    library = found[("checkout-api", "requests", "service.library")]
+    assert library["relation"] == "supply" and library["value"] == "2.33.1"
+    catalog = client.get(f"/v1/{name}/catalog").json()
+    assert catalog["domain"]["map"]["frame_type"] == "team"
+    specs = {a["name"]: a for a in catalog["attributes"]}
+    assert specs["service.owner"]["ref"] == "team" and specs["service.library"]["scope_refs"] == {"library": "library"}

@@ -43,12 +43,20 @@ class AttributeSpec(BaseModel):
     conflict_window_seconds: int = 0  # claims this close in effective time are simultaneous
     authority: dict[str, int] = {}  # per-attribute overrides by source kind
     derived: bool = False  # produced by derivation rules, never ingested directly
+    # Links between subjects: `ref` names the entity type a value (or, for many-valued attributes, a member) points to;
+    # `scope_refs` names the entity type of a scope dimension's values. `relation` is the kind of link (for display).
+    ref: str | None = None
+    scope_refs: dict[str, str] = {}
+    relation: str | None = None
 
     @model_validator(mode="after")
     def _check(self) -> AttributeSpec:
         missing = set(self.required_scope) - set(self.scope_dims)
         if missing:
             raise PolicyError(f"required_scope {sorted(missing)} must also be listed in scope_dims")
+        stray = set(self.scope_refs) - set(self.scope_dims)
+        if stray:
+            raise PolicyError(f"scope_refs {sorted(stray)} must also be listed in scope_dims")
         return self
 
 
@@ -88,6 +96,23 @@ class ExtractionSpec(BaseModel):
     examples: list[ExtractionExample] = []
 
 
+class MapSpec(BaseModel):
+    """How the memory graph lays the domain out (display only; the engine never reads it).
+
+    Subjects are grouped in frames: by the `frame_type` subject they lead to through the `frame_by` attributes
+    (followed in order, e.g. flag → service → team), else by "prefix" (an id's part before its last dot), else by type.
+    `columns` orders types left to right inside a frame; `shared` types get frames of their own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    frame_type: str | None = None
+    frame_by: dict[str, list[str] | Literal["prefix"]] = {}
+    columns: list[str] = []
+    shared: list[str] = []
+    headline: dict[str, list[str]] = {}  # per type, the attributes a node shows
+    groups: dict[str, list[str]] = {}  # named frames that hold several small kinds together
+
+
 class DomainPack(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -98,6 +123,7 @@ class DomainPack(BaseModel):
     attributes: dict[str, AttributeSpec]
     derivations: list[Derivation] = []
     extraction: ExtractionSpec = ExtractionSpec()
+    map: MapSpec = MapSpec()
 
     @model_validator(mode="after")
     def _check(self) -> DomainPack:

@@ -12,19 +12,19 @@
 :root {
   color-scheme: dark;
 
-  /* surfaces: frame < panel; cards and floating surfaces sit lighter, as in the editor */
-  --app: #1a1a1a;
-  --panel: #171717;
-  --panel-line: #2e2e2e;
-  --card: #1f1f1f;
-  --raised: #262626;
-  --well: #262626;
+  /* surfaces: a near-black canvas (the main panel) under lifted cards; the frame and rail sit between the two */
+  --app: #141414;
+  --panel: #0c0c0d;
+  --panel-line: #262628;
+  --card: #1b1b1d;
+  --raised: #242426;
+  --well: #222224;
   --hover: rgba(255, 255, 255, 0.045);
   --active: rgba(255, 255, 255, 0.09);
 
   /* lines */
-  --line: #2a2a2a;
-  --line-strong: #3b3b3b;
+  --line: #29292b;
+  --line-strong: #333336;
 
   /* text */
   --text: #e5e5e5;
@@ -63,8 +63,15 @@
   --node-evidence: #ff8904;
   --node-fact: #00a6f4;
   --node-conclusion: #a684ff;
-  --board: #141414;
-  --board-dot: rgba(255, 255, 255, 0.075);
+  --board: #101011;
+  --board-dot: rgba(255, 255, 255, 0.07);
+
+  /* the memory map: one hue per kind of subject and of link (used at low opacity for links), frames */
+  --t-blue: #00a6f4; --t-teal: #00bba7; --t-green: #00c950; --t-lime: #9ae600; --t-yellow: #ffca28; --t-amber: #ffb900;
+  --t-orange: #ff8904; --t-red: #ff6467; --t-pink: #f6339a; --t-violet: #a684ff; --t-purple: #c27aff; --t-gray: #8f8f8f;
+  --t-slate: #62748e;
+  --frame-fill: rgba(255, 255, 255, 0.022);
+  --frame-line: rgba(255, 255, 255, 0.07);
 
   /* the sheen on hero surfaces: a soft silver light at the top edge */
   --sheen-glow: rgba(255, 255, 255, 0.055);
@@ -84,10 +91,10 @@
   --r-2xl: 18px;
   --r-pill: 999px;
 
-  /* depth */
+  /* depth: cards lift off the canvas with a faint top light and a soft two-layer shadow */
   --shadow-xs: none;
-  --shadow-sm: none;
-  --shadow-node: 0 12px 28px -12px rgba(0, 0, 0, 0.7);
+  --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 1px 2px rgba(0, 0, 0, 0.55), 0 10px 28px -12px rgba(0, 0, 0, 0.8);
+  --shadow-node: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 28px -12px rgba(0, 0, 0, 0.85);
   --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 18px 44px -10px rgba(0, 0, 0, 0.75);
   --overlay: rgba(0, 0, 0, 0.6);
 
@@ -102,16 +109,16 @@
 
 .light {
   color-scheme: light;
-  --app: #ececec;
-  --panel: #fafafa;
-  --panel-line: #dedede;
+  --app: #e6e7ea;
+  --panel: #eef0f3;
+  --panel-line: #d9dce1;
   --card: #ffffff;
   --raised: #ffffff;
-  --well: #f2f2f2;
+  --well: #f3f4f6;
   --hover: rgba(0, 0, 0, 0.04);
   --active: rgba(0, 0, 0, 0.07);
-  --line: #e8e8e8;
-  --line-strong: #d4d4d4;
+  --line: #e7e9ec;
+  --line-strong: #d8dbe0;
   --text: #171717;
   --text-2: #525252;
   --text-3: #6b6b6b;
@@ -140,14 +147,19 @@
   --node-evidence: #f54900;
   --node-fact: #0084d1;
   --node-conclusion: #7f22fe;
-  --board: #f2f2f2;
+  --board: #f4f5f7;
+  --t-blue: #0084d1; --t-teal: #009689; --t-green: #00a63e; --t-lime: #5ea500; --t-yellow: #d08700; --t-amber: #e17100;
+  --t-orange: #f54900; --t-red: #e7000b; --t-pink: #e60076; --t-violet: #7f22fe; --t-purple: #9810fa; --t-gray: #737373;
+  --t-slate: #62748e;
+  --frame-fill: rgba(15, 23, 42, 0.03);
+  --frame-line: rgba(15, 23, 42, 0.1);
   --board-dot: rgba(0, 0, 0, 0.12);
   --sheen-glow: rgba(0, 0, 0, 0.025);
   --sheen-light: rgba(255, 255, 255, 0.8);
   --sheen-arc: rgba(0, 0, 0, 0.04);
   --scroll: rgba(0, 0, 0, 0.18);
   --scroll-hover: rgba(0, 0, 0, 0.3);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 20px -8px rgba(16, 24, 40, 0.14);
   --shadow-node: 0 10px 24px -12px rgba(0, 0, 0, 0.25);
   --shadow-pop: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 16px 40px -12px rgba(0, 0, 0, 0.22);
   --overlay: rgba(0, 0, 0, 0.28);

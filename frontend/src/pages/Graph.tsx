@@ -10,9 +10,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { api, type Catalog, type Lineage, type LineageFact, type MemoryGraph } from "../api";
 import { attr, ctx, num, short, stamp, STATUS, typeLabel, typeRank, value, when, type Tone } from "../lib/format";
 import { useMesh } from "../lib/mesh";
+import { MapBoard } from "../components/MapBoard";
 import { kindLabel, SourceIcon } from "../ui/brand";
 import { Badge, Button, Tip } from "../ui/kit";
-import { Loading } from "./Overview";
+import { attentionOf, Loading } from "./Overview";
 
 /* ----------------------------------------------------------------- model */
 type WireTone = "support" | "dispute" | "other" | "plan" | "attention" | "said" | "derive" | "link";
@@ -322,35 +323,57 @@ function Board({ nodes, wires, sequence, gapX, gapY = 16, transitive, calm, sele
 /* ------------------------------------------------------------------ page */
 // route.subject is an entity (its lineage), "type:<type>" (one kind of subject) or empty (the whole memory).
 export function GraphPage() {
-  const { route, catalog, openGraph, version } = useMesh();
+  const { route, catalog, openGraph, openFact, version } = useMesh();
   const memory = route.memory!;
   const target = route.subject;
   const kind = target?.startsWith("type:") ? target.slice(5) : null;
   const subject = target && !kind ? target : null;
+  const linked = !!catalog?.attributes.some((a) => a.ref || Object.keys(a.scope_refs ?? {}).length);
+  const mode: "map" | "sources" | "lineage" = subject ? "lineage" : kind || route.view === "sources" || !linked ? "sources" : "map";
   const [graph, setGraph] = useState<MemoryGraph | null>(null);
   const [lineage, setLineage] = useState<Lineage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const flagged = useMemo(() => {
+    const m = new Map<string, "warn" | "bad">();
+    for (const a of catalog ? attentionOf(catalog) : []) {
+      if (a.fact && m.get(a.fact.entity) !== "bad") m.set(a.fact.entity, a.tone === "bad" ? "bad" : "warn");
+    }
+    return m;
+  }, [catalog]);
 
   useEffect(() => {
     let live = true;
     setError(null);
     setSelected(null);
+    setGraph(null);
     if (subject) {
       setLineage(null);
       api.lineage(memory, subject).then((l) => live && setLineage(l)).catch((e: Error) => live && setError(e.message));
     } else {
-      api.graph(memory).then((g) => live && setGraph(g)).catch((e: Error) => live && setError(e.message));
+      api.graph(memory, mode === "map" ? { links: false } : { relations: false })
+        .then((g) => live && setGraph(g)).catch((e: Error) => live && setError(e.message));
     }
     return () => { live = false; };
-  }, [memory, subject, version]);
+  }, [memory, subject, version, mode]);
 
   if (!catalog) return <Loading />;
   const subjectType = subject ? catalog.subjects.find((s) => s.entity === subject)?.type ?? null : kind;
   const kinds = new Set(catalog.subjects.map((s) => s.type)).size;
+  const openFactsOf = (entity: string) => {
+    const s = catalog.subjects.find((x) => x.entity === entity);
+    const f = s?.facts.find((x) => !x.derived) ?? s?.facts[0];
+    if (f) openFact({ entity, attribute: f.attribute, context: f.context, ...(f.member ? { member: f.member } : {}) });
+  };
   const toolbar = (
     <div className="crumbs">
-      <button className={`crumb${target ? "" : " current"}`} onClick={() => openGraph(null)}><Network size={15} /> Whole memory</button>
+      {linked && !subject && !kind && (
+        <div className="segmented mode-switch" role="tablist" aria-label="Graph view">
+          <button role="tab" aria-selected={mode === "map"} onClick={() => openGraph(null)}>Map</button>
+          <button role="tab" aria-selected={mode === "sources"} onClick={() => openGraph(null, "sources")}>Sources</button>
+        </div>
+      )}
+      <button className={`crumb${target ? "" : " current"}`} onClick={() => openGraph(null, mode === "sources" && !subject ? "sources" : null)}><Network size={15} /> Whole memory</button>
       {kinds > 1 && subjectType && (
         <>
           <span className="crumb-sep">/</span>
@@ -365,6 +388,9 @@ export function GraphPage() {
   if (error) return <div className="board board-empty"><div className="board-float top-left">{toolbar}</div><p>{error}</p></div>;
   if (subject) return lineage ? <SubjectBoard lineage={lineage} catalog={catalog} selected={selected} onSelect={setSelected} toolbar={toolbar} />
                               : <div className="board skeleton" />;
+  if (mode === "map") return graph ? <MapBoard catalog={catalog} graph={graph} flagged={flagged} toolbar={toolbar}
+                                               onOpenFacts={openFactsOf} onOpenLineage={(e) => openGraph(e)} />
+                                   : <div className="board skeleton" />;
   return graph ? <MemoryBoard graph={graph} catalog={catalog} kind={kind} selected={selected} onSelect={setSelected} toolbar={toolbar} />
                : <div className="board skeleton" />;
 }

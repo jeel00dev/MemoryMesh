@@ -45,7 +45,11 @@ export function attr(attribute: string): string {
 const TYPES: Record<string, [string, string]> = {
   op: ["Operator", "Operators"], bug: ["Bug", "Bugs"], issue: ["Issue", "Issues"], campaign: ["Campaign", "Campaigns"],
   patch: ["Patch", "Patches"], build: ["Build", "Builds"], environment: ["Environment", "Environments"],
-  repository: ["Repository", "Repositories"], server: ["Server", "Servers"],
+  repository: ["Repository", "Repositories"], server: ["Server", "Servers"], team: ["Team", "Teams"], person: ["Person", "People"],
+  service: ["Service", "Services"], api: ["API", "APIs"], datastore: ["Datastore", "Datastores"], topic: ["Topic", "Topics"],
+  library: ["Library", "Libraries"], advisory: ["Advisory", "Advisories"], image: ["Base image", "Base images"],
+  cluster: ["Cluster", "Clusters"], region: ["Region", "Regions"], flag: ["Feature flag", "Feature flags"],
+  alert: ["Alert rule", "Alert rules"], incident: ["Incident", "Incidents"],
 };
 export function typeLabel(type: string | null | undefined, plural = true): string {
   if (!type) return plural ? "Other" : "Subject";
@@ -55,7 +59,8 @@ export function typeLabel(type: string | null | undefined, plural = true): strin
   return plural ? `${word}s` : word;
 }
 /** The order type groups appear in: the things people act on first, bulk records last. */
-export const TYPE_ORDER = ["server", "bug", "issue", "patch", "build", "environment", "repository", "campaign", "op"];
+export const TYPE_ORDER = ["server", "team", "service", "api", "incident", "advisory", "flag", "alert", "datastore", "topic", "cluster",
+                           "region", "image", "library", "person", "bug", "issue", "patch", "build", "environment", "repository", "campaign", "op"];
 export const typeRank = (t: string | null | undefined) => {
   const i = TYPE_ORDER.indexOf(t ?? "");
   return i < 0 ? TYPE_ORDER.length : i;
@@ -65,7 +70,14 @@ export const typeRank = (t: string | null | undefined) => {
 export const num = (n: number) => n.toLocaleString("en-US");
 /** 4.7k above ten thousand, else the full number. */
 export const compact = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k` : num(n));
-export const ctx = (c: Context) => Object.values(c).join(" · ");
+// Names of subjects, so a context whose value is a subject (a campaign, a library) reads as its name.
+const NAMES_OF = new Map<string, string>();
+export function setNames(subjects: { entity: string; name: string }[]) {
+  NAMES_OF.clear();
+  for (const s of subjects) if (s.name && s.name !== s.entity) NAMES_OF.set(s.entity, s.name);
+}
+export const nameOf = (entity: string) => NAMES_OF.get(entity) ?? entity;
+export const ctx = (c: Context) => Object.values(c).map((v) => NAMES_OF.get(v) ?? v).join(" · ");
 export function value(v: unknown): string {
   if (v === true) return "Yes";
   if (v === false) return "No";

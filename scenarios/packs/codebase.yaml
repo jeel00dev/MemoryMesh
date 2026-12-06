@@ -72,6 +72,8 @@ attributes:
     label: Existing report
     description: An upstream report of the same root cause, or "none found"
     entity_type: bug
+    ref: issue
+    relation: duplicate
     min_authority: 55
     establish_min: 60
     change_min: 60
@@ -80,6 +82,8 @@ attributes:
     label: Filed as
     description: The upstream issue filed for this bug
     entity_type: bug
+    ref: issue
+    relation: filed
     min_authority: 60
     establish_min: 80
     change_min: 80
@@ -146,6 +150,16 @@ attributes:
     derived: true
 
   # ----------------------------------------------------------------- patches
+  patch.fixes:
+    label: Fixes
+    description: The upstream issue the patch fixes
+    entity_type: patch
+    ref: issue
+    relation: fixes
+    min_authority: 55
+    establish_min: 60
+    change_min: 80
+
   patch.status:
     label: Status
     description: Where a local patch stands (written, verified locally, ready for review, parked)
@@ -260,9 +274,11 @@ attributes:
 
   campaign.findings:
     label: Findings
-    description: What the campaign found (several at once)
+    description: "What the campaign found, several at once: bugs and upstream issues"
     entity_type: campaign
     cardinality: many
+    ref: bug
+    relation: finding
     min_authority: 55
     establish_min: 60
     change_min: 60
@@ -276,12 +292,24 @@ attributes:
   # --------------------------------------------------------------- operators
   op.verdict:
     label: Verdict
-    description: What one check found for an operator. Fuzzers set a first value; only analysis changes it.
+    description: What one campaign found for an operator. Fuzzers set a first value; only analysis changes it.
     entity_type: op
     scope_dims: [check]
     required_scope: [check]
+    scope_refs: {check: campaign}
+    relation: checked
     min_authority: 60
     establish_min: 65
+    change_min: 80
+
+  op.finding:
+    label: Exposes
+    description: The bug or known issue a mismatch of this operator comes from
+    entity_type: op
+    ref: bug
+    relation: finding
+    min_authority: 60
+    establish_min: 80
     change_min: 80
 
   op.needs_triage:
@@ -341,6 +369,22 @@ derivations:
     target: op.needs_triage
     premise: op.verdict
     map: {mismatch: true}  # every other verdict justifies no conclusion, so a triaged op leaves no flag behind
+
+# How the memory graph lays this domain out: operators framed by namespace, everything else by kind.
+map:
+  frame_by: {op: prefix}
+  columns: [campaign, op, bug, issue, patch, build, environment, repository]
+  shared: [campaign, bug, issue, patch, build, environment, repository]
+  groups: {"Patches, builds and environments": [patch, build, environment, repository]}
+  headline:
+    campaign: [campaign.state, campaign.comparisons]
+    op: [op.verdict]
+    bug: [bug.status, bug.kind]
+    issue: [issue.state, issue.linked_pr]
+    patch: [patch.status, patch.lint]
+    build: [build.state, build.tree]
+    environment: [env.torch]
+    repository: [repo.latest_release]
 
 extraction:
   entity_hint: the bug, issue number, patch, operator or environment exactly as written, for example "bug 5", "#205497" or "torch.roll"

@@ -8,7 +8,9 @@ from memorymesh.scenario import load_scenario, run
 
 from .conftest import SCENARIOS
 
-FILES = sorted(SCENARIOS.glob("*.yaml")) + sorted((SCENARIOS / "decisions").glob("*.yaml"))
+# The two large demos (generated from real logs and from a simulated organisation) replay in tests/test_demos.py.
+DEMOS = {"pytorch-bughunt", "platform-month"}
+FILES = [p for p in sorted(SCENARIOS.glob("*.yaml")) if p.stem not in DEMOS] + sorted((SCENARIOS / "decisions").glob("*.yaml"))
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
@@ -21,8 +23,7 @@ def test_scenario_replays_as_expected(mesh, tenant, path):
 def test_every_decision_rule_is_exercised(mesh, tenant):
     engine, memory = mesh
     rules: set[str] = set()
-    # The large PyTorch demo adds no rule the others miss; replaying it once (above) is enough.
-    for i, path in enumerate(p for p in FILES if p.stem != "pytorch-bughunt"):
+    for i, path in enumerate(FILES):
         report = run(engine, memory, load_scenario(path), tenant=f"{tenant}-{i}")
         rules |= {d.rule for e in report.events for d in e.result.decisions}
     expected = {
