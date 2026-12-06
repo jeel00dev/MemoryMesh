@@ -61,18 +61,17 @@
   /* data marks */
   --mark: #22c55e;            /* supports, the value being read, changes */
   --mark-2: #a78bfa;          /* confirmations */
-  --mark-3: #fb923c;          /* set aside: rejected or paused */
   --mark-dispute: #f87171;    /* disputes */
   --mark-neutral: #6b6b6b;    /* everything else */
   --belief: rgba(34, 197, 94, 0.2);
   --belief-old: rgba(255, 255, 255, 0.06);
   --belief-dispute: rgba(248, 113, 113, 0.2);
-  /* categories (sources, kinds): the user's editor theme (nvim "personal"), exactly, in the order that keeps
-     neighbours apart: green, purple, orange, brown, blue, red; a seventh and beyond share its warm grey. Validated
-     on the card (#262629): CVD ΔE >= 13.4, normal vision >= 19.0; its muted purple, brown and blue sit under the
-     validator's chroma floor and its orange above the lightness band, which is the theme's own character */
-  --cat-1: #8daf62; --cat-2: #a983ac; --cat-3: #fbb065; --cat-4: #977c48; --cat-5: #85afd6; --cat-6: #fe605e; --cat-other: #6a6a5e;
-  --gold: #d8ae78;
+  /* categories (sources, kinds, outcomes): GitHub's own colours, from its dark dimmed theme (Primer: success, done,
+     severe, accent, attention, sponsors), the one built on a grey close to this card. Red is left out: next to green
+     it fails colour-blind readers, and here it means danger. The order green, purple, orange, blue, yellow, pink keeps
+     neighbours apart; a seventh and beyond share grey. Validated on the card (#262629): all in the lightness band
+     and >= 3:1, CVD ΔE >= 15.9, normal vision >= 20.4 */
+  --cat-1: #57ab5a; --cat-2: #986ee2; --cat-3: #cc6b2c; --cat-4: #478be6; --cat-5: #c69026; --cat-6: #c96198; --cat-other: #6b6b6b;
   /* counts per day (the year grid): shades of the accent's own hue (OKLCH h 149.6), lightness evenly spaced from
      0.42 to 0.71 and chroma rising with it, so the dark steps lean grey like the card and the brightest stays under
      the accent. On the card: an empty day 7 apart as a quiet neutral (OKLab ΔE x100), each step about 10 apart */
@@ -197,16 +196,13 @@
   --mute: #525252; --mute-bg: rgba(0, 0, 0, 0.05);
   --mark: #16a34a;
   --mark-2: #7c3aed;
-  --mark-3: #ea580c;
   --mark-dispute: #dc2626;
   --mark-neutral: #a3a3a3;
   --belief: rgba(22, 163, 74, 0.14);
   --belief-old: rgba(0, 0, 0, 0.05);
   --belief-dispute: rgba(220, 38, 38, 0.12);
-  /* the same hues, darker for white (OKLCH, hue kept): CVD ΔE >= 14.3, normal >= 20.0; the orange sits at 2.8:1, so
-     every series is named in the legend with its total */
-  --cat-1: #5f812c; --cat-2: #915f96; --cat-3: #dd872b; --cat-4: #71561f; --cat-5: #3f79ac; --cat-6: #cb4645; --cat-other: #a3a39a;
-  --gold: #976a29;
+  /* the same hues as GitHub draws its charts on white (Primer data colours): all >= 3:1, CVD ΔE >= 16.3, normal >= 26.1 */
+  --cat-1: #30a147; --cat-2: #894ceb; --cat-3: #eb670f; --cat-4: #006edb; --cat-5: #b88700; --cat-6: #ce2c85; --cat-other: #a3a3a3;
   --heat-0: #ebedf0; --heat-1: #b6e3be; --heat-2: #7bc78b; --heat-3: #47a45f; --heat-4: #2b7d42;
   --node-body: #ffffff;
   --node-head: #f5f5f5;

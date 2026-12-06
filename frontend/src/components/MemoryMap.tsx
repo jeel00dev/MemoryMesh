@@ -28,7 +28,7 @@ export const STATES: Record<string, { label: string; color: string; note: string
 };
 const ORDER = Object.keys(STATES);
 const CAT = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5", "--cat-6"];
-/** A source's colour, as in the overview's chart: by evidence over the memory's life, the five colours, then grey. */
+/** A source's colour, as in the overview's chart: by evidence over the memory's life, the six colours, then grey. */
 export function sourceColors(sources: { id: string; observations: number }[]): Map<string, string> {
   const ranked = [...sources].sort((a, b) => b.observations - a.observations || a.id.localeCompare(b.id));
   return new Map(ranked.map((s, i) => [s.id, i < CAT.length && s.observations > 0 ? CAT[i] : "--cat-other"]));

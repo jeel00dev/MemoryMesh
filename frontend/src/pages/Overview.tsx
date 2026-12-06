@@ -17,9 +17,9 @@ import { Empty, pressable, Segmented, Tip, useCountUp } from "../ui/kit";
 // Every decision falls in one of three groups: green for what changed, purple for what was confirmed, orange for what
 // was set aside.
 export const SERIES = [
-  { id: "changed", label: "Changed", actions: ["record", "replace", "modify"], color: "var(--mark)" },
-  { id: "kept", label: "Confirmed", actions: ["corroborate", "coexist"], color: "var(--mark-2)" },
-  { id: "held", label: "Rejected or paused", actions: ["reject", "defer"], color: "var(--mark-3)" },
+  { id: "changed", label: "Changed", actions: ["record", "replace", "modify"], color: "var(--cat-1)" },
+  { id: "kept", label: "Confirmed", actions: ["corroborate", "coexist"], color: "var(--cat-2)" },
+  { id: "held", label: "Rejected or paused", actions: ["reject", "defer"], color: "var(--cat-3)" },
 ] as const;
 const sumOf = (d: ActivityDay, actions: readonly string[]) => actions.reduce((n, a) => n + (d.decisions[a] ?? 0), 0);
 
@@ -137,7 +137,7 @@ function Tiles({ catalog, series, attention, graph }: { catalog: Catalog; series
             note={`${num(catalog.subjects.length)} subjects${types > 1 ? ` of ${types} kinds` : ""} · ${num(derived)} by rules`} />
       <Tile label="Changes" hue="--cat-3" value={changes} points={series.map((d) => sumOf(d.day, SERIES[0].actions))}
             note={`${num(corrections)} correction${corrections === 1 ? "" : "s"} · ${num(total(SERIES[1].actions))} confirmations`} />
-      <Tile label="Needs attention" hue="--gold" value={attention.length} tone={attention.length ? "warn" : undefined}
+      <Tile label="Needs attention" hue="--cat-5" value={attention.length} tone={attention.length ? "warn" : undefined}
             points={series.map((d) => d.day.decisions.defer ?? 0)} note={kinds.join(" · ") || "Nothing waiting"} />
     </section>
   );
@@ -148,7 +148,7 @@ function Tile({ label, value: v, note, points, tone, hue }: { label: string; val
   const shown = useCountUp(v);
   return (
     <div className="card tile">
-      <div className="tile-label">{tone && <span className={`dot ${tone}`} />}{label}</div>
+      <div className="tile-label">{tone && <span className={`dot ${tone}`} style={{ background: `var(${hue})` }} />}{label}</div>
       <div className="tile-row">
         <div className="tile-value num">{num(shown)}</div>
         <Spark points={points} color={`var(${hue})`} />
@@ -214,7 +214,7 @@ function daysIn(month: string): string[] {
 const active = (d: ActivityDay) => d.evidence > 0 || Object.keys(d.decisions).length > 0;
 
 /* A series of the month chart. Colours follow the series, never its rank: a source keeps its slot in every month.
-   The colours are the editor theme's, in a fixed order (green, purple, orange, brown, blue, red) that keeps neighbours apart. */
+   The colours are GitHub's, in a fixed order (green, purple, orange, blue, yellow, pink) that keeps neighbours apart. */
 type Dim = "sources" | "outcome" | "kinds";
 type Series = { id: string; label: string; color: string; of: (d: ActivityDay) => number; parts?: (d: ActivityDay) => [string, number][] };
 const CAT = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5", "--cat-6"];
@@ -236,7 +236,7 @@ function seriesFor(dim: Dim, days: ActivityDay[], sources: { id: string; name: s
   for (const d of days) for (const [k, n] of Object.entries(d[field] ?? {})) totals.set(k, (totals.get(k) ?? 0) + n);
   const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
   const label = (k: string) => (dim === "sources" ? sources.find((s) => s.id === k)?.name ?? k : typeLabel(k));
-  // the theme's six colours in their fixed order; a seventh series and beyond share grey (named when it is one)
+  // GitHub's six colours in their fixed order; a seventh series and beyond share grey (named when it is one)
   const named = ranked.slice(0, CAT.length), rest = ranked.slice(CAT.length);
   const out: Series[] = named.map((k, i) => ({ id: k, label: label(k), color: `var(${CAT[i]})`, of: (d: ActivityDay) => d[field]?.[k] ?? 0 }));
   if (rest.length) {
