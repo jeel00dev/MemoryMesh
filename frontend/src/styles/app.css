@@ -158,7 +158,7 @@ h1, h2, h3, p { margin: 0; }
 .src-icon { display: inline-flex; flex: none; color: var(--text-3); }
 
 /* ------------------------------------------------------------------ cards */
-.card { position: relative; border: 1px solid var(--line-strong); border-radius: var(--r-xl); background: var(--card-light), var(--card); box-shadow: var(--shadow-float); }
+.card { position: relative; border: 1px solid var(--line-strong); border-radius: var(--r-xl); background: var(--grain), var(--card-light), var(--card); box-shadow: var(--shadow-float); }
 .board .card, .inspector, .menu, .dialog { box-shadow: var(--shadow-pop); }
 .card-head { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 14px 16px 10px; }
 .card-head h2 { font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: -0.005em; }
