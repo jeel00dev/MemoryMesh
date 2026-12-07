@@ -18,11 +18,19 @@ of the rule that fired and a plain-language reason.
 from __future__ import annotations
 
 import json
-
 from datetime import datetime, timedelta
 from typing import Any
 
-from .model import Action, Claim, ClaimStatus, Decision, Interval, StatusChange, Timeline, same_value
+from .model import (
+    Action,
+    Claim,
+    ClaimStatus,
+    Decision,
+    Interval,
+    StatusChange,
+    Timeline,
+    same_value,
+)
 from .policy import AttributeSpec
 
 

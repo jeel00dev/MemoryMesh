@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
@@ -59,8 +59,8 @@ class ClaimStatus(StrEnum):
 def utc(dt: datetime) -> datetime:
     """Return a timezone-aware UTC datetime; naive values are taken to be UTC."""
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def canonical_json(value: Any) -> str:

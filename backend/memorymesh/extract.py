@@ -143,15 +143,15 @@ class Extractor:
             "Fields:",
             "- quote: the shortest exact words from the message that state the fact. Copy them, do not rephrase.",
             f"- entity: {x.entity_hint}.",
-            "- modality: observed = issued or measured by a system (receipt, scan, probe); reported = a person or "
-            "document says it is so; planned = scheduled or intended, not done yet; hypothetical = a possibility.",
-            '- when: the words giving the date or time of the fact, copied exactly (e.g. "5 March", "10 March 12:00"); '
-            '"" if none.',
-            "- when_kind: effective = the fact started or took effect then (effective, migrated, moved, switched, set "
-            "to, since); observed = only when it was seen or reported; none = no time given.",
+            ("- modality: observed = issued or measured by a system (receipt, scan, probe); reported = a person or "
+             "document says it is so; planned = scheduled or intended, not done yet; hypothetical = a possibility."),
+            ('- when: the words giving the date or time of the fact, copied exactly (e.g. "5 March", "10 March 12:00"); '
+             '"" if none.'),
+            ("- when_kind: effective = the fact started or took effect then (effective, migrated, moved, switched, set "
+             "to, since); observed = only when it was seen or reported; none = no time given."),
             "- present: true unless the message says the value was removed.",
-            'Record only facts about the attributes above, one per thing, attribute and context. If there are none, '
-            'reply {"facts": []}.',
+            ('Record only facts about the attributes above, one per thing, attribute and context. If there are none, '
+             'reply {"facts": []}.'),
         ]
         if x.hints:
             lines += ["", "Domain notes:", *[f"- {hint}" for hint in x.hints]]

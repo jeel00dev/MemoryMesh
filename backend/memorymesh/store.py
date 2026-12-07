@@ -14,7 +14,16 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg.types.range import Range
 
-from .model import Alternative, Claim, ClaimStatus, Decision, Interval, Key, Modality, parse_scope_key
+from .model import (
+    Alternative,
+    Claim,
+    ClaimStatus,
+    Decision,
+    Interval,
+    Key,
+    Modality,
+    parse_scope_key,
+)
 from .timeline import Seed
 
 DEFAULT_DSN = "postgresql://memorymesh:memorymesh@127.0.0.1:5433/memorymesh"

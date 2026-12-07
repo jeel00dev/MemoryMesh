@@ -28,8 +28,10 @@ from starlette.concurrency import run_in_threadpool
 
 from . import __version__
 from .engine import ClockError
+from .interface import EvidenceIn, MeshError, SettleIn, context_of
 from .policy import PolicyError, load_packs
-from .service import EvidenceIn, InboxReader, MeshError, MeshService, SettleIn, context_of
+from .reader import InboxReader
+from .service import MeshService
 from .store import DEFAULT_DSN, SchemaError, Store
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -14,7 +14,7 @@ import argparse
 import random
 import statistics
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from memorymesh.engine import Engine
@@ -44,7 +44,7 @@ def main() -> None:
     }, replace=True)
 
     rng = random.Random(42)
-    day0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    day0 = datetime(2026, 1, 1, tzinfo=UTC)
     events: list[ObservationIn] = []
     for s in range(args.servers):
         server = f"srv-{s:05d}"

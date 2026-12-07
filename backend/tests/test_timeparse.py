@@ -1,14 +1,14 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 from memorymesh.timeparse import resolve
 
-REF = datetime(2026, 3, 10, 12, 1, tzinfo=timezone.utc)  # a Tuesday
+REF = datetime(2026, 3, 10, 12, 1, tzinfo=UTC)  # a Tuesday
 
 
 def d(day, hour=0, minute=0, month=3, year=2026):
-    return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+    return datetime(year, month, day, hour, minute, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("phrase, expected", [
@@ -34,4 +34,4 @@ def test_resolves_phrases_against_the_reference(phrase, expected):
 
 def test_plans_prefer_upcoming_dates():
     assert resolve("Friday", REF, future=True) == d(13)
-    assert resolve("2 January", datetime(2026, 12, 20, tzinfo=timezone.utc), future=True) == d(2, month=1, year=2027)
+    assert resolve("2 January", datetime(2026, 12, 20, tzinfo=UTC), future=True) == d(2, month=1, year=2027)

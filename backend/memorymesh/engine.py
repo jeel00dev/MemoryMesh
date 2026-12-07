@@ -21,14 +21,23 @@ from __future__ import annotations
 import difflib
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .adjudicate import classify, fmt_time, show_interval, status_changes
 from .derive import derive
 from .extract import Extraction, Extractor, slugify
 from .inputs import ClaimIn, ObservationIn
-from .model import Action, Claim, ClaimStatus, Decision, Interval, Key, StatusChange, Timeline
+from .model import (
+    Action,
+    Claim,
+    ClaimStatus,
+    Decision,
+    Interval,
+    Key,
+    StatusChange,
+    Timeline,
+)
 from .policy import AttributeSpec, DomainPack, PolicyError
 from .store import Store
 from .timeline import Seed, compute
@@ -137,7 +146,7 @@ class Engine:
         pack = self.pack_for(tenant)
         with self.store.transaction() as tx:
             tenant_row = tx.lock_tenant(tenant)
-            recorded_at = obs.recorded_at or datetime.now(timezone.utc)
+            recorded_at = obs.recorded_at or datetime.now(UTC)
             source = self._source(tx, tenant, obs.source)
             # A retry is recognised before the clock check: re-delivering old evidence is harmless.
             duplicate = tx.find_duplicate(tenant, obs.id, source["id"], obs.external_id, obs.content_hash())
@@ -320,7 +329,7 @@ class Engine:
         if extractor.pack.pack != self.pack_for(tenant).pack:
             raise PolicyError(f"extractor uses pack {extractor.pack.pack}, tenant uses {self.pack_for(tenant).pack}")
         kind = self._source(self.store, tenant, source)["kind"]
-        reference = reported_at or recorded_at or datetime.now(timezone.utc)
+        reference = reported_at or recorded_at or datetime.now(UTC)
         extraction = extractor.extract(text, source_kind=kind, reference=reference,
                                        resolve=lambda mention: self.resolve_mention(tenant, mention))
         observation = ObservationIn(

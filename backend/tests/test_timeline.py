@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import itertools
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from memorymesh.adjudicate import classify
 from memorymesh.derive import derive
@@ -19,7 +19,7 @@ AUTH = {"deploy_receipt": 90, "inventory_scan": 80, "runtime_probe": 80, "ticket
 
 
 def t(day: int, hour: int = 0, minute: int = 0) -> datetime:
-    return datetime(2026, 3, day, hour, minute, tzinfo=timezone.utc)
+    return datetime(2026, 3, day, hour, minute, tzinfo=UTC)
 
 
 def claim(obs: str, value: str, at: datetime, kind: str, *, exact: bool = True, recorded: datetime | None = None,

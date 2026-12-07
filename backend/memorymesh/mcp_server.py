@@ -18,8 +18,9 @@ from mcp.types import ToolAnnotations
 
 from . import __version__
 from .engine import ClockError
+from .interface import EvidenceIn, Fact, MeshError
 from .policy import PolicyError, load_packs
-from .service import EvidenceIn, Fact, MeshError, MeshService
+from .service import MeshService
 from .store import DEFAULT_DSN, Store, connect
 
 INSTRUCTIONS = """MemoryMesh is a memory that keeps evidence and decides what is true, with two clocks:

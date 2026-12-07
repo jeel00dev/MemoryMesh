@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -41,7 +41,7 @@ def test_arrival_order_does_not_change_what_is_believed_now(mesh, tenant):
         "SELECT id, status FROM claim WHERE tenant = %s", (tenant,)).fetchall()}
 
     rng = random.Random(7)
-    base = datetime(2026, 3, 11, tzinfo=timezone.utc)
+    base = datetime(2026, 3, 11, tzinfo=UTC)
     for attempt in range(6):
         events = list(SERVER_A.events)
         rng.shuffle(events)
@@ -62,7 +62,7 @@ def test_duplicate_evidence_is_a_no_op(mesh, tenant):
     e4 = SERVER_A.events[3]
     retry = engine.ingest(tenant, e4.observation())  # same id, old timestamp: a retry, not new evidence
     assert retry.duplicate_of == "E4" and retry.decisions == []
-    copy = e4.observation(recorded_at=datetime(2026, 3, 12, tzinfo=timezone.utc)).model_copy(update={"id": None})
+    copy = e4.observation(recorded_at=datetime(2026, 3, 12, tzinfo=UTC)).model_copy(update={"id": None})
     assert engine.ingest(tenant, copy).duplicate_of == "E4"  # same content from the same source
     assert fingerprint(memory, tenant) == before
 
@@ -70,7 +70,7 @@ def test_duplicate_evidence_is_a_no_op(mesh, tenant):
 def test_recorded_time_never_moves_backwards(mesh, tenant):
     engine, memory = mesh
     run(engine, memory, SERVER_A, tenant=tenant)
-    late = SERVER_A.events[0].observation(recorded_at=datetime(2026, 3, 2, tzinfo=timezone.utc))
+    late = SERVER_A.events[0].observation(recorded_at=datetime(2026, 3, 2, tzinfo=UTC))
     late = late.model_copy(update={"id": "E1-again", "text": "re-scan"})
     with pytest.raises(ClockError):
         engine.ingest(tenant, late)
@@ -80,7 +80,7 @@ def test_belief_about_one_day_evolves_and_stays_reproducible(mesh, tenant):
     engine, memory = mesh
     run(engine, memory, SERVER_A, tenant=tenant)
     rows = memory.evolution(tenant, "server-a", "runtime.default_python", PROD,
-                            datetime(2026, 3, 5, 12, tzinfo=timezone.utc))
+                            datetime(2026, 3, 5, 12, tzinfo=UTC))
     values = [r.value for r in rows]
     collapsed = [v for i, v in enumerate(values) if i == 0 or v != values[i - 1]]
     assert collapsed == ["3.10", "3.12", "3.10"]
@@ -91,10 +91,10 @@ def test_fleet_question_is_one_index_query(mesh, tenant):
     engine, memory = mesh
     run(engine, memory, SERVER_A, tenant=tenant)
     on_310 = memory.find(tenant, "runtime.default_python", "3.10", PROD,
-                         valid_at=datetime(2026, 3, 5, 12, tzinfo=timezone.utc),
-                         known_by=datetime(2026, 3, 9, 23, tzinfo=timezone.utc))
+                         valid_at=datetime(2026, 3, 5, 12, tzinfo=UTC),
+                         known_by=datetime(2026, 3, 9, 23, tzinfo=UTC))
     assert [r["entity"] for r in on_310] == ["server-a"]
     on_312 = memory.find(tenant, "runtime.default_python", "3.12", PROD,
-                         valid_at=datetime(2026, 3, 5, 12, tzinfo=timezone.utc),
-                         known_by=datetime(2026, 3, 7, 23, tzinfo=timezone.utc))
+                         valid_at=datetime(2026, 3, 5, 12, tzinfo=UTC),
+                         known_by=datetime(2026, 3, 7, 23, tzinfo=UTC))
     assert [r["entity"] for r in on_312] == ["server-a"]

@@ -7,7 +7,7 @@ import json
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from rich.console import Console
@@ -38,7 +38,7 @@ def _open():
 
 
 def _when(text: str | None) -> datetime | None:
-    return datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
+    return datetime.fromisoformat(text) if text else None
 
 
 def _scope(pairs: list[str] | None) -> dict[str, str]:
@@ -60,7 +60,7 @@ def show_answer(a: Answer) -> Text:
 
 
 def cmd_replay(args) -> int:
-    store, engine, memory = _open()
+    _, engine, memory = _open()
     scenario = load_scenario(args.file)
     report = run(engine, memory, scenario, tenant=args.tenant)
     pack = engine.pack_for(report.tenant)
@@ -182,7 +182,7 @@ def cmd_evolution(args) -> int:
 
 
 def cmd_log(args) -> int:
-    store, _, memory = _open()
+    _, _, memory = _open()
     table = Table(expand=True, show_lines=True)
     for column, ratio in (("When", 12), ("Obs", 6), ("Decision", 10), ("Rule", 20), ("Reason", 60)):
         table.add_column(column, ratio=ratio)
@@ -292,7 +292,7 @@ def cmd_eval_extract(args) -> int:
     if args.save:
         out = ROOT / "bench" / "results"
         out.mkdir(parents=True, exist_ok=True)
-        target = out / f"extraction-{datetime.now():%Y%m%d-%H%M%S}.json"
+        target = out / f"extraction-{datetime.now(UTC):%Y%m%d-%H%M%S}.json"
         target.write_text(json.dumps(summary, indent=2))
         console.print(f"saved {target}")
     return 0
@@ -342,7 +342,7 @@ def _service():
 
 
 def _run_service(work) -> int:
-    from .service import MeshError
+    from .interface import MeshError
 
     try:
         return work()

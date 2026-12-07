@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from .engine import Engine, EntityDef
@@ -169,5 +169,5 @@ def summarise(reports: list[EvalReport]) -> dict[str, Any]:
         "latency_ms_max": round(lat[-1]) if lat else None,
         "prompt_tokens": total.prompt_tokens,
         "completion_tokens": total.completion_tokens,
-        "at": datetime.now().isoformat(timespec="seconds"),
+        "at": datetime.now(UTC).isoformat(timespec="seconds"),
     }

@@ -265,8 +265,8 @@ def compute(key: Key, claims: Iterable[Claim], spec: AttributeSpec, seed: Seed |
             else:
                 statuses[c.id] = (
                     ClaimStatus.OVERRULED,
-                    f"{c.source_kind} (authority {c.authority}) is outweighed by {names} "
-                    f"(authority {winners[0].authority}) for the same time",
+                    (f"{c.source_kind} (authority {c.authority}) is outweighed by {names} "
+                     f"(authority {winners[0].authority}) for the same time"),
                 )
 
     def process(group: list[Claim]) -> None:
@@ -286,8 +286,8 @@ def compute(key: Key, claims: Iterable[Claim], spec: AttributeSpec, seed: Seed |
                 for c in group:
                     statuses[c.id] = (
                         ClaimStatus.UNVERIFIED,
-                        f"authority {c.authority} is below the {spec.establish_min} needed to establish "
-                        f"{key.attribute}; kept as an unverified report",
+                        (f"authority {c.authority} is below the {spec.establish_min} needed to establish "
+                         f"{key.attribute}; kept as an unverified report"),
                     )
                 return
             contiguous = has_closed and last_closed_end == t
@@ -314,8 +314,8 @@ def compute(key: Key, claims: Iterable[Claim], spec: AttributeSpec, seed: Seed |
                     else:
                         statuses[c.id] = (
                             ClaimStatus.OVERRULED,
-                            f"{c.source_kind} (authority {c.authority}) is below the {spec.change_min} needed "
-                            f"to change {key.attribute}; accepted value {current.value} stands",
+                            (f"{c.source_kind} (authority {c.authority}) is below the {spec.change_min} needed "
+                             f"to change {key.attribute}; accepted value {current.value} stands"),
                         )
                 return
         else:  # an open dispute
@@ -328,8 +328,8 @@ def compute(key: Key, claims: Iterable[Claim], spec: AttributeSpec, seed: Seed |
                     else:
                         statuses[c.id] = (
                             ClaimStatus.OVERRULED,
-                            f"{c.source_kind} (authority {c.authority}) is below the {spec.change_min} needed "
-                            f"to settle the open dispute",
+                            (f"{c.source_kind} (authority {c.authority}) is below the {spec.change_min} needed "
+                             f"to settle the open dispute"),
                         )
                 return
             if {canonical_json(s.value) for s in sides} == set(current.alternatives):
@@ -375,8 +375,8 @@ def compute(key: Key, claims: Iterable[Claim], spec: AttributeSpec, seed: Seed |
         if iv is None:
             statuses[c.id] = (
                 ClaimStatus.UNVERIFIED,
-                f"no accepted value at {_fmt(c.anchor)}; authority {c.authority} is below the admission "  # type: ignore[arg-type]
-                f"threshold {spec.min_authority}",
+                (f"no accepted value at {_fmt(c.anchor)}; authority {c.authority} is below the admission "  # type: ignore[arg-type]
+                 f"threshold {spec.min_authority}"),
             )
         elif c.value is not None and any(same_value(c.value, v) for v in iv.values()):
             statuses[c.id] = (
@@ -388,8 +388,8 @@ def compute(key: Key, claims: Iterable[Claim], spec: AttributeSpec, seed: Seed |
             shown = iv.value if iv.status == "accepted" else " / ".join(str(v) for v in iv.values())
             statuses[c.id] = (
                 ClaimStatus.REJECTED,
-                f"contradicts accepted {shown}; {c.source_kind} (authority {c.authority}) is below the "
-                f"admission threshold {spec.min_authority} for {key.attribute}",
+                (f"contradicts accepted {shown}; {c.source_kind} (authority {c.authority}) is below the "
+                 f"admission threshold {spec.min_authority} for {key.attribute}"),
             )
 
     # 5. Copies follow their origin.

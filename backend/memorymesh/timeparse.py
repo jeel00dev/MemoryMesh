@@ -8,7 +8,7 @@ resolves it against the message's reference time. All times are UTC.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 MONTHS = {
     "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3, "apr": 4, "april": 4,
@@ -47,7 +47,7 @@ def resolve(phrase: str, reference: datetime, *, future: bool = False) -> dateti
     text = phrase.strip().lower()
     if not text:
         return None
-    reference = reference.astimezone(timezone.utc)
+    reference = reference.astimezone(UTC)
     clock = _time_of_day(_ISO.sub(" ", text))
 
     def at(day: datetime) -> datetime:
@@ -59,7 +59,7 @@ def resolve(phrase: str, reference: datetime, *, future: bool = False) -> dateti
         year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
         hour = int(m.group(4)) if m.group(4) else (clock[0] if clock else 0)
         minute = int(m.group(5)) if m.group(5) else (clock[1] if clock else 0)
-        return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+        return datetime(year, month, day, hour, minute, tzinfo=UTC)
 
     for pattern, day_group, month_group, year_group in ((_DAY_MONTH, 1, 2, 3), (_MONTH_DAY, 2, 1, 3)):
         m = pattern.search(text)
@@ -68,7 +68,7 @@ def resolve(phrase: str, reference: datetime, *, future: bool = False) -> dateti
             day = int(m.group(day_group))
             year = int(m.group(year_group)) if m.group(year_group) else reference.year
             try:
-                result = at(datetime(year, month, day, tzinfo=timezone.utc))
+                result = at(datetime(year, month, day, tzinfo=UTC))
             except ValueError:
                 return None
             if not m.group(year_group):  # no year given: pick the occurrence nearest the reference

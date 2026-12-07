@@ -11,12 +11,11 @@ involved on this path.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel
-
 from psycopg.types.range import Range
+from pydantic import BaseModel
 
 from .adjudicate import fmt_time
 from .derive import conclusion
@@ -97,7 +96,7 @@ class IntervalView(BaseModel):
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class Memory:

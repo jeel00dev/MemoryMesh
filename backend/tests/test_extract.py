@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from memorymesh.extract import Extractor
 from memorymesh.llm import Completion
@@ -10,7 +10,7 @@ from memorymesh.model import Modality
 from memorymesh.store import Store, connect
 
 TEXT = "Deploy receipt #4471: production on server A migrated to Python 3.12, effective 5 March."
-REF = datetime(2026, 3, 7, 10, tzinfo=timezone.utc)
+REF = datetime(2026, 3, 7, 10, tzinfo=UTC)
 
 
 class ScriptedModel:
@@ -43,7 +43,7 @@ def test_guards_keep_grounded_facts_and_drop_the_rest(packs):
     (claim,) = out.claims
     assert (claim.entity, claim.value, claim.scope, claim.modality) == ("server-a", "3.12", {"env": "prod"},
                                                                          Modality.OBSERVED)
-    assert claim.valid_from == datetime(2026, 3, 5, tzinfo=timezone.utc) and claim.start_exact is True
+    assert claim.valid_from == datetime(2026, 3, 5, tzinfo=UTC) and claim.start_exact is True
     assert claim.evidence == "production on server A migrated to Python 3.12"
     assert [d.reason for d in out.dropped] == [
         "quote does not occur in the message", "not an attribute this domain records", "repeats a fact already listed",
@@ -66,15 +66,15 @@ def test_observation_time_is_not_treated_as_an_effective_start(packs):
                                 when="12:00", when_kind="observed")])
     text = "Probe eu-1, 12:00: server A production reports Python 3.11."
     (claim,) = Extractor(model, packs["fleet-ops"]).extract(
-        text, source_kind="runtime_probe", reference=datetime(2026, 3, 10, 12, 1, tzinfo=timezone.utc)).claims
-    assert claim.valid_from == datetime(2026, 3, 10, 12, tzinfo=timezone.utc) and claim.start_exact is False
+        text, source_kind="runtime_probe", reference=datetime(2026, 3, 10, 12, 1, tzinfo=UTC)).claims
+    assert claim.valid_from == datetime(2026, 3, 10, 12, tzinfo=UTC) and claim.start_exact is False
 
 
 def test_cached_extractions_never_call_the_model_twice(dsn, packs):
     with connect(dsn) as conn:
         model = ScriptedModel([fact()])
         extractor = Extractor(model, packs["fleet-ops"], cache=Store(conn))
-        text = TEXT + f" (run {datetime.now().timestamp()})"  # unique text: a cold cache for this test
+        text = TEXT + f" (run {datetime.now(UTC).timestamp()})"  # unique text: a cold cache for this test
         first = extractor.extract(text, source_kind="deploy_receipt", reference=REF)
         second = extractor.extract(text, source_kind="deploy_receipt", reference=REF)
     assert model.calls == 1 and not first.cached and second.cached
