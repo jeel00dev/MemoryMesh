@@ -102,6 +102,7 @@ attributes:
 
   # --------------------------------------------------------- upstream issues
   issue.state:
+    stale_after: 7d  # confirm at least this often
     label: State
     description: State of an issue or pull request on the tracker
     entity_type: issue
@@ -206,6 +207,7 @@ attributes:
 
   # ------------------------------------------------------------- the build
   build.state:
+    stale_after: 2d  # confirm at least this often
     label: State
     description: State of a local build tree
     entity_type: build
@@ -237,6 +239,7 @@ attributes:
     change_min: 80
 
   repo.head:
+    stale_after: 3d  # confirm at least this often
     label: HEAD
     description: The commit at the tip of main, in the local checkout or upstream
     entity_type: repository
@@ -247,6 +250,7 @@ attributes:
     change_min: 85
 
   repo.latest_release:
+    stale_after: 14d  # confirm at least this often
     label: Latest release
     description: The newest stable release on PyPI
     entity_type: repository
@@ -256,6 +260,7 @@ attributes:
 
   # --------------------------------------------------------------- campaigns
   campaign.state:
+    stale_after: 2d  # confirm at least this often
     label: State
     description: State of a fuzzing campaign or probe
     entity_type: campaign

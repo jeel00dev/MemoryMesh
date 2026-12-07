@@ -35,37 +35,41 @@
   --text-3: #8f8f8f;
 
   /* accent: green (white text on #15803d is 5.0:1) */
-  --accent: #15803d;
-  --accent-hover: #116b33;
+  /* GitHub's colours throughout (Primer, dark dimmed): the accent is its button green (white text 5.1:1); every
+     colour that sets text reads at 4.5:1 or more on the card (#262629) */
+  --accent: #347d39;
+  --accent-hover: #46954a;
   --accent-ink: #ffffff;
-  --accent-text: #4ade80;
-  --accent-soft: rgba(34, 197, 94, 0.12);
-  --accent-soft-2: rgba(34, 197, 94, 0.22);
-  --glow: #22c55e;
+  --accent-text: #57ab5a;
+  --accent-soft: rgba(87, 171, 90, 0.12);
+  --accent-soft-2: rgba(87, 171, 90, 0.22);
+  --glow: #57ab5a;
   --focus: #22c55e;
 
   /* the five colours, each a family: a bright step (accents, glows, the map), a second step, a quiet fill */
-  --green: #22c55e;  --green-2: #86efac;  --green-soft: rgba(34, 197, 94, 0.12);
-  --yellow: #facc15; --yellow-2: #fde68a; --yellow-soft: rgba(250, 204, 21, 0.12);
-  --orange: #fb923c; --orange-2: #fdba74; --orange-soft: rgba(251, 146, 60, 0.12);
-  --red: #f87171;    --red-2: #fca5a5;    --red-soft: rgba(248, 113, 113, 0.12);
-  --purple: #a78bfa; --purple-2: #c4b5fd; --purple-soft: rgba(167, 139, 250, 0.12);
+  --green: #57ab5a;  --green-2: #8ddb8c;  --green-soft: rgba(87, 171, 90, 0.14);
+  --yellow: #c69026; --yellow-2: #daaa3f; --yellow-soft: rgba(198, 144, 38, 0.14);
+  --orange: #e0823d; --orange-2: #f0a45f; --orange-soft: rgba(224, 130, 61, 0.14);
+  --red: #f47067;    --red-2: #ffa198;    --red-soft: rgba(244, 112, 103, 0.14);
+  --purple: #ab7df8; --purple-2: #dcbdfb; --purple-soft: rgba(171, 125, 248, 0.14);
+  /* time: GitHub's informational blue, kept apart from green (success), yellow (attention) and red (danger) */
+  --time: #539bf5; --time-strong: #316dca; --time-soft: rgba(83, 155, 245, 0.12); --time-line: rgba(83, 155, 245, 0.4);
   --gray-1: #a3a3a3; --gray-2: #737373;   --gray-3: #4d4d50;
 
   /* status: text and a quiet fill */
-  --ok: #4ade80;   --ok-bg: rgba(34, 197, 94, 0.1);
-  --warn: #facc15; --warn-bg: rgba(250, 204, 21, 0.1);
-  --bad: #f87171;  --bad-bg: rgba(248, 113, 113, 0.12);
+  --ok: #57ab5a;   --ok-bg: rgba(87, 171, 90, 0.12);
+  --warn: #c69026; --warn-bg: rgba(198, 144, 38, 0.12);
+  --bad: #f47067;  --bad-bg: rgba(244, 112, 103, 0.12);
   --mute: #ababab; --mute-bg: rgba(255, 255, 255, 0.06);
 
   /* data marks */
-  --mark: #22c55e;            /* supports, the value being read, changes */
-  --mark-2: #a78bfa;          /* confirmations */
-  --mark-dispute: #f87171;    /* disputes */
+  --mark: #57ab5a;            /* supports, the value being read, changes */
+  --mark-2: #ab7df8;          /* confirmations */
+  --mark-dispute: #f47067;    /* disputes */
   --mark-neutral: #6b6b6b;    /* everything else */
-  --belief: rgba(34, 197, 94, 0.2);
+  --belief: rgba(87, 171, 90, 0.2);
   --belief-old: rgba(255, 255, 255, 0.06);
-  --belief-dispute: rgba(248, 113, 113, 0.2);
+  --belief-dispute: rgba(244, 112, 103, 0.2);
   /* categories (sources, kinds, outcomes): GitHub's own colours, from its dark dimmed theme (Primer: success, done,
      severe, accent, attention, sponsors), the one built on a grey close to this card. Red is left out: next to green
      it fails colour-blind readers, and here it means danger. The order green, purple, orange, blue, yellow, pink keeps
@@ -176,31 +180,32 @@
   --text: #171717;
   --text-2: #525252;
   --text-3: #6b6b6b;
-  --accent: #15803d;
-  --accent-hover: #166534;
+  --accent: #1f883d;
+  --accent-hover: #1a7f37;
   --accent-ink: #ffffff;
-  --accent-text: #15803d;
-  --accent-soft: rgba(22, 163, 74, 0.1);
-  --accent-soft-2: rgba(22, 163, 74, 0.18);
-  --glow: #16a34a;
+  --accent-text: #1a7f37;
+  --accent-soft: rgba(31, 136, 61, 0.1);
+  --accent-soft-2: rgba(31, 136, 61, 0.18);
+  --glow: #1f883d;
   --focus: #16a34a;
-  --green: #16a34a;  --green-2: #4ade80;  --green-soft: rgba(22, 163, 74, 0.1);
-  --yellow: #ca8a04; --yellow-2: #facc15; --yellow-soft: rgba(202, 138, 4, 0.12);
-  --orange: #ea580c; --orange-2: #fb923c; --orange-soft: rgba(234, 88, 12, 0.1);
-  --red: #dc2626;    --red-2: #f87171;    --red-soft: rgba(220, 38, 38, 0.08);
-  --purple: #7c3aed; --purple-2: #a78bfa; --purple-soft: rgba(124, 58, 237, 0.08);
+  --green: #1a7f37;  --green-2: #4ac26b;  --green-soft: rgba(31, 136, 61, 0.1);
+  --yellow: #9a6700; --yellow-2: #d4a72c; --yellow-soft: rgba(212, 167, 44, 0.14);
+  --orange: #bc4c00; --orange-2: #fb8f44; --orange-soft: rgba(188, 76, 0, 0.08);
+  --red: #d1242f;    --red-2: #ff8182;    --red-soft: rgba(209, 36, 47, 0.08);
+  --purple: #8250df; --purple-2: #c297ff; --purple-soft: rgba(130, 80, 223, 0.08);
+  --time: #0969da; --time-strong: #0969da; --time-soft: rgba(9, 105, 218, 0.08); --time-line: rgba(9, 105, 218, 0.32);
   --gray-1: #737373; --gray-2: #a3a3a3;   --gray-3: #d4d4d4;
-  --ok: #016630;   --ok-bg: rgba(0, 166, 62, 0.1);
-  --warn: #894b00; --warn-bg: rgba(255, 185, 0, 0.14);
-  --bad: #c10007;  --bad-bg: rgba(231, 0, 11, 0.08);
+  --ok: #1a7f37;   --ok-bg: rgba(31, 136, 61, 0.1);
+  --warn: #9a6700; --warn-bg: rgba(212, 167, 44, 0.14);
+  --bad: #d1242f;  --bad-bg: rgba(209, 36, 47, 0.08);
   --mute: #525252; --mute-bg: rgba(0, 0, 0, 0.05);
-  --mark: #16a34a;
-  --mark-2: #7c3aed;
-  --mark-dispute: #dc2626;
+  --mark: #1a7f37;
+  --mark-2: #8250df;
+  --mark-dispute: #d1242f;
   --mark-neutral: #a3a3a3;
-  --belief: rgba(22, 163, 74, 0.14);
+  --belief: rgba(31, 136, 61, 0.14);
   --belief-old: rgba(0, 0, 0, 0.05);
-  --belief-dispute: rgba(220, 38, 38, 0.12);
+  --belief-dispute: rgba(209, 36, 47, 0.12);
   /* the same hues as GitHub draws its charts on white (Primer data colours): all >= 3:1, CVD ΔE >= 16.3, normal >= 26.1 */
   --cat-1: #30a147; --cat-2: #894ceb; --cat-3: #eb670f; --cat-4: #006edb; --cat-5: #b88700; --cat-6: #ce2c85; --cat-other: #a3a3a3;
   --heat-0: #ebedf0; --heat-1: #b6e3be; --heat-2: #7bc78b; --heat-3: #47a45f; --heat-4: #2b7d42;
@@ -238,4 +243,21 @@
   --shadow-node: 0 10px 24px -12px rgba(0, 0, 0, 0.25);
   --shadow-pop: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 16px 40px -12px rgba(0, 0, 0, 0.22);
   --overlay: rgba(0, 0, 0, 0.28);
+}
+
+/* Viewing an earlier moment: the past recedes. Data colours keep their hue and lose about 30% of their chroma
+   (mixed in OKLab towards the theme's grey, which keeps the hue), so the present is the vivid one. Text colours stay as they are. */
+.past {
+  --cat-1: color-mix(in oklab, #57ab5a 68%, #6b6b6b); --cat-2: color-mix(in oklab, #986ee2 68%, #6b6b6b);
+  --cat-3: color-mix(in oklab, #cc6b2c 68%, #6b6b6b); --cat-4: color-mix(in oklab, #478be6 68%, #6b6b6b);
+  --cat-5: color-mix(in oklab, #c69026 68%, #6b6b6b); --cat-6: color-mix(in oklab, #c96198 68%, #6b6b6b);
+  --heat-1: color-mix(in oklab, #2c5836 70%, #38383e); --heat-2: color-mix(in oklab, #347845 70%, #38383e);
+  --heat-3: color-mix(in oklab, #3b9955 70%, #38383e); --heat-4: color-mix(in oklab, #46bb67 70%, #38383e);
+}
+.light .past {
+  --cat-1: color-mix(in oklab, #30a147 68%, #a3a3a3); --cat-2: color-mix(in oklab, #894ceb 68%, #a3a3a3);
+  --cat-3: color-mix(in oklab, #eb670f 68%, #a3a3a3); --cat-4: color-mix(in oklab, #006edb 68%, #a3a3a3);
+  --cat-5: color-mix(in oklab, #b88700 68%, #a3a3a3); --cat-6: color-mix(in oklab, #ce2c85 68%, #a3a3a3);
+  --heat-1: color-mix(in oklab, #b6e3be 70%, #ebedf0); --heat-2: color-mix(in oklab, #7bc78b 70%, #ebedf0);
+  --heat-3: color-mix(in oklab, #47a45f 70%, #ebedf0); --heat-4: color-mix(in oklab, #2b7d42 70%, #ebedf0);
 }

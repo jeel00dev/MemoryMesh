@@ -6,6 +6,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { DeleteDialog, exportMemory, ImportDialog } from "./components/MemoryDialogs";
 import { RememberDialog } from "./components/RememberDialog";
 import { SettleDialog } from "./components/SettleDialog";
+import { TimeControl, TimeProvider, TimeStrip } from "./components/TimeTravel";
 import { useMesh, type Page, type Theme } from "./lib/mesh";
 import { ActivityPage } from "./pages/Activity";
 import { ConnectPage } from "./pages/Connect";
@@ -45,12 +46,14 @@ export function App() {
 
   const title = NAV.find((n) => n.page === route.page)!.label;
   return (
+    <TimeProvider>
     <div className="shell">
       <Rail />
-      <main className={`panel page-${route.page}`}>
+      <main className={`panel page-${route.page}${mesh.asOf !== null ? " past" : ""}`}>
         <header className="header">
           <h1>{title}</h1>
           <div className="grow" />
+          <TimeControl />
           <button className="search-btn" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
             <Search size={15} /> <span>Search or ask</span>
           </button>
@@ -58,6 +61,7 @@ export function App() {
             <Button variant="primary" onClick={() => setRemember(true)}><Plus size={16} /> Remember</Button>
           </Tip>
         </header>
+        <TimeStrip />
         <div className="content">
           {route.page === "overview" && <OverviewPage />}
           {route.page === "facts" && <FactsPage />}
@@ -70,6 +74,7 @@ export function App() {
       <SettleDialog />
       <CommandPalette />
     </div>
+    </TimeProvider>
   );
 }
 

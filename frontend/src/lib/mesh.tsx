@@ -7,7 +7,9 @@ export type Page = "overview" | "facts" | "graph" | "activity" | "connect";
 export type Theme = "system" | "light" | "dark";
 /** `filter` narrows the Facts list: "attention", "disputed", "derived" or "type:<type>". */
 export type Route = { memory: string | null; page: Page; fact: FactRef | null; t: number | null; k: number | null;
-                      subject: string | null; filter: string | null; view: string | null };
+                      subject: string | null; filter: string | null; view: string | null;
+                      /** Time travel: the whole app shows the memory at this moment, as it was known then. */
+                      at: number | null };
 
 const PAGES: Page[] = ["overview", "facts", "graph", "activity", "connect"];
 
@@ -27,7 +29,7 @@ function parse(hash: string): Route {
   return {
     memory: memory || null, page: PAGES.includes(page as Page) ? (page as Page) : "overview", fact,
     t: p.get("t") ? ms(p.get("t")) : null, k: p.get("k") ? ms(p.get("k")) : null,
-    subject: p.get("subject"), filter: p.get("filter"), view: p.get("view"),
+    subject: p.get("subject"), filter: p.get("filter"), view: p.get("view"), at: p.get("at") ? ms(p.get("at")) : null,
   };
 }
 function format(r: Route): string {
@@ -43,6 +45,7 @@ function format(r: Route): string {
   if (r.page === "facts" && r.filter) p.set("filter", r.filter);
   if (r.page === "graph" && r.subject) p.set("subject", r.subject);
   if (r.page === "graph" && r.view) p.set("view", r.view);
+  if (r.at !== null) p.set("at", iso(r.at));
   const q = p.toString();
   return `#/${r.memory ?? ""}/${r.page}${q ? `?${q}` : ""}`;
 }
@@ -80,10 +83,13 @@ type Mesh = {
   /** What the settle dialog is open for: a fact to decide, or an open question to answer. */
   settle: SettleTarget | null;
   setSettle: (target: SettleTarget | null) => void;
+  /** Time travel: the moment the app shows (null: now). Scrubbing replaces the history entry; it does not add one. */
+  asOf: number | null;
+  setAsOf: (t: number | null) => void;
 };
 
 export type SettleTarget =
-  | { kind: "fact"; fact: FactRef; title: string }
+  | { kind: "fact"; fact: FactRef; title: string; recheck?: { confirmed: string | null; every: string; value: unknown } }
   | { kind: "question"; claim: string; title: string; attribute: string; value: unknown; source: string;
       text: string | null; question: string; context: Context; missing: string[] };
 
@@ -157,12 +163,18 @@ export function MeshProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(loadMemories, [loadMemories]);
 
+  const asOf = route.at;
+  // The catalog follows the moment; a slower earlier answer never overwrites a later one.
+  const latestCatalog = useRef(0);
   const refresh = useCallback(() => {
     if (!memory) return;
-    api.catalog(memory).then((c) => { setLabels(c.attributes); setNames(c.subjects); setCatalog(c); setProblem(null); })
+    const mine = ++latestCatalog.current;
+    api.catalog(memory, asOf !== null ? iso(asOf) : null)
+      .then((c) => { if (mine !== latestCatalog.current) return; setLabels(c.attributes); setNames(c.subjects); setCatalog(c); setProblem(null); })
       .catch((e: ApiError) => setProblem(e.message));
-  }, [memory]);
-  useEffect(() => { setCatalog(null); refresh(); }, [refresh]);
+  }, [memory, asOf]);
+  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { setCatalog(null); }, [memory]);
 
   useEffect(() => {
     const check = () => api.health().then((h) => setModel(h.local_model)).catch(() => setModel("off"));
@@ -233,10 +245,11 @@ export function MeshProvider({ children }: { children: ReactNode }) {
     openGraph: (subject, view = null) => navigate({ ...route, page: "graph", subject, view }, true),
     memories,
     reload: loadMemories,
-    setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null, subject: null, filter: null, view: null }, true),
+    setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null, subject: null, filter: null, view: null, at: null }, true),
     catalog, refresh, bump: () => { setVersion((v) => v + 1); refresh(); }, problem, model, version, decisions, inbox,
     theme, setTheme, remember, setRemember, palette, setPalette, settle, setSettle,
-  }), [route, navigate, memories, loadMemories, catalog, refresh, problem, model, version, decisions, inbox, theme, setTheme, remember, palette, settle]);
+    asOf, setAsOf: (t) => navigate({ ...routeRef.current, at: t === null ? null : Math.round(t) }, false),
+  }), [route, navigate, memories, loadMemories, catalog, refresh, problem, model, version, decisions, inbox, theme, setTheme, remember, palette, settle, asOf]);
 
   return <MeshContext.Provider value={value}>{children}</MeshContext.Provider>;
 }

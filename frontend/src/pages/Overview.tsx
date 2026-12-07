@@ -5,11 +5,13 @@
 //   4. Two equal cards: what needs attention, what changed last.
 //   5. Two equal cards: where knowledge comes from, what it is about.
 // Colour carries meaning only where something needs a person (amber, red); everything else stays neutral.
-import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, Flag, GitCommitVertical, Hourglass, TriangleAlert } from "lucide-react";
+import NumberFlow from "@number-flow/react";
+import { ArrowRight, ArrowRightLeft, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleSlash, Clock3, Flag, GitCommitVertical, Hourglass, Plus, Scale, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { api, type ActivityDay, type Catalog, type Decision, type FactRef, type MemoryGraph } from "../api";
-import { ACTION, attr, compact, ctx, ms, num, short, stated, typeLabel, typeRank, value, when, type Tone } from "../lib/format";
+import { api, type ActivityDay, type Catalog, type Change, type ChangeKind, type Changes, type FactRef, type FactState, type MemoryGraph } from "../api";
+import { ACTION, attr, compact, ctx, ms, num, short, typeLabel, typeRank, value, when, type Tone } from "../lib/format";
 import { useMesh, type SettleTarget } from "../lib/mesh";
+import { every } from "../components/Freshness";
 import { kindLabel, SourceIcon } from "../ui/brand";
 import { Button, Empty, pressable, Segmented, Tip, useCountUp } from "../ui/kit";
 
@@ -30,7 +32,7 @@ export type Attention = { id: string; tone: Tone; icon: typeof Flag; kind: strin
 
 /** Everything that waits for a person: disputes, open questions, unverified reports, and conclusions that raise a flag. */
 export function attentionOf(catalog: Catalog): Attention[] {
-  const disputes: Attention[] = [], questions: Attention[] = [], unverified: Attention[] = [], flags: Attention[] = [];
+  const disputes: Attention[] = [], questions: Attention[] = [], unverified: Attention[] = [], stale: Attention[] = [], flags: Attention[] = [];
   const names = new Map(catalog.subjects.map((s) => [s.entity, s.name]));
   for (const q of catalog.questions) {
     const title = `${names.get(q.entity) ?? q.entity} · ${attr(q.attribute)}`;
@@ -58,7 +60,14 @@ export function attentionOf(catalog: Catalog): Attention[] {
                           detail: "Only weak evidence: nothing strong enough has confirmed it",
                           meta: short(f.last_recorded), fact: ref, t: f.last_recorded,
                           settle: { label: "Confirm", target: { kind: "fact", fact: ref, title } } });
-      } else if (f.derived && f.value === true) {
+      } else if (f.stale && f.confirm_every) {
+        const title = `${s.name} · ${attr(f.attribute)}${where}`;
+        stale.push({ id: `s-${id}`, tone: "warn", icon: Clock3, kind: "Stale", title,
+                     detail: `${f.member ? "Holds" : value(f.value)}, last confirmed ${f.confirmed ? DAY_MON.format(ms(f.confirmed)) : "long ago"}; expected ${every(f.confirm_every).words}`,
+                     meta: DAY_MON.format(ms(f.stale)), fact: ref, t: f.stale,
+                     settle: f.derived ? undefined : { label: "Re-check", target: { kind: "fact", fact: ref, title, recheck: { confirmed: f.confirmed ?? null, every: f.confirm_every, value: f.member ? true : f.value } } } });
+      }
+      if (f.derived && f.value === true) {
         const premise = specs.get(f.attribute)?.derived_from[0];
         const basis = premise && s.facts.find((p) => p.attribute === premise && ctx(p.context) === ctx(f.context));
         flags.push({ id: `f-${id}`, tone: "warn", icon: Flag, kind: "Flag",
@@ -68,13 +77,13 @@ export function attentionOf(catalog: Catalog): Attention[] {
     }
   }
   const newest = (a: Attention, b: Attention) => (b.t ?? "").localeCompare(a.t ?? "");
-  return [...disputes.sort(newest), ...questions.sort(newest), ...unverified.sort(newest), ...flags.sort(newest)];
+  return [...disputes.sort(newest), ...questions.sort(newest), ...unverified.sort(newest), ...stale.sort(newest), ...flags.sort(newest)];
 }
 
 /* ------------------------------------------------------------------ page */
 export function OverviewPage() {
-  const { catalog, decisions, route, version } = useMesh();
-  const [days, setDays] = useState<ActivityDay[] | null>(null);
+  const { catalog, route, version, asOf } = useMesh();
+  const [all, setDays] = useState<ActivityDay[] | null>(null);
   const [graph, setGraph] = useState<MemoryGraph | null>(null);
   const memory = route.memory;
 
@@ -88,12 +97,15 @@ export function OverviewPage() {
     return () => { live = false; };
   }, [memory, version]);
 
+  // Time travel: only what had arrived by the moment shown, and the chart follows the moment's month.
+  const days = useMemo(() => (all && asOf !== null ? all.filter((d) => tOf(d.day) <= asOf) : all), [all, asOf]);
+  useEffect(() => { setMonth(asOf === null ? null : monthOf(new Date(asOf).toISOString())); }, [asOf]);
   const items = useMemo(() => (catalog ? attentionOf(catalog) : []), [catalog]);
   const series = useMemo(() => calendar(days ?? []), [days]);
-  if (!catalog || !days) return <Loading />;
-  // months from the first with evidence to this one; the chart opens on the latest with any
-  const thisMonth = monthOf(new Date().toISOString());
-  const first = days.length ? monthOf(days[0].day) : thisMonth;
+  if (!catalog || !days || !all) return <Loading />;
+  // months from the first with evidence to this one (or the moment shown); the chart opens on the latest with any
+  const thisMonth = monthOf(new Date(asOf ?? Date.now()).toISOString());
+  const first = all.length ? monthOf(all[0].day) : thisMonth;
   const latest = days.filter(active).at(-1)?.day;
   const shown = month ?? (latest ? monthOf(latest) : thisMonth);
   const last = shown > thisMonth ? shown : thisMonth;
@@ -101,11 +113,11 @@ export function OverviewPage() {
   return (
     <div className="overview">
       <Tiles catalog={catalog} series={series} attention={items} graph={graph} />
-      <MonthCard days={days} sources={graph?.sources ?? catalog.sources} month={shown} first={first} last={last} onMonth={setMonth} />
-      <YearCard days={days} graph={graph} month={shown} onMonth={setMonth} />
+      <MonthCard days={days} sources={graph?.sources ?? catalog.sources} month={shown} first={first} last={last} onMonth={setMonth} until={asOf} />
+      <YearCard days={days} graph={graph} month={shown} onMonth={setMonth} until={asOf} />
       <div className="ov-pair">
         <AttentionCard items={items} />
-        <ChangesCard decisions={decisions} catalog={catalog} />
+        <ChangesCard key={memory} catalog={catalog} />
       </div>
       <div className="ov-pair">
         <SourcesCard graph={graph} />
@@ -136,7 +148,7 @@ function Tiles({ catalog, series, attention, graph }: { catalog: Catalog; series
   const corrections = total(["modify"]);
   const byKind = new Map<string, number>();
   for (const a of attention) byKind.set(a.kind, (byKind.get(a.kind) ?? 0) + 1);
-  const plural: Record<string, string> = { Dispute: "disputes", Question: "questions", Unverified: "unverified", Flag: "flags" };
+  const plural: Record<string, string> = { Dispute: "disputes", Question: "questions", Unverified: "unverified", Stale: "stale", Flag: "flags" };
   const kinds = [...byKind].map(([k, n]) => `${n} ${n === 1 ? k.toLowerCase() : plural[k] ?? k.toLowerCase()}`);
   const types = new Set(catalog.subjects.map((s) => s.type)).size;
   return (
@@ -274,8 +286,10 @@ function useWidth(initial: number) {
 
 /** One bar per day of a calendar month, close together, stacked by source, by outcome or by kind of subject.
  *  Hover a segment: that day's whole stack, the hovered series first among equals. */
-function MonthCard({ days, sources, month, first, last, onMonth }: {
+function MonthCard({ days, sources, month, first, last, onMonth, until }: {
   days: ActivityDay[]; sources: { id: string; name: string }[]; month: string; first: string; last: string; onMonth: (m: string) => void;
+  /** Time travel: the moment shown; later days have not happened yet. */
+  until: number | null;
 }) {
   const [wrap, width] = useWidth(900);
   const [dim, setDim] = useState<Dim>("sources");
@@ -331,7 +345,8 @@ function MonthCard({ days, sources, month, first, last, onMonth }: {
     .sort((a, b) => b.total - a.total);
   const busiest = totals.indexOf(Math.max(...totals));
   const labelEvery = slot >= 22 ? 1 : slot >= 12 ? 2 : 5;
-  const today = keyOf(Date.now());
+  const today = keyOf(until ?? Date.now());
+  const momentAt = until !== null ? keys.indexOf(today) : -1;
   // the average per day, over the days of the month that have passed
   const avg = monthTotal / Math.max(1, keys.filter((k) => k <= today).length || keys.length);
 
@@ -389,8 +404,13 @@ function MonthCard({ days, sources, month, first, last, onMonth }: {
           ))}
           {/* every day stands on a faint track; the hovered one lights up */}
           {rows.map((d, i) => (
-            <rect key={`t${d.day}`} className={`track${hover?.i === i ? " on" : ""}`} x={x0(i)} y={top} width={barW} height={plotH} rx={radius} />
+            <rect key={`t${d.day}`} className={`track${hover?.i === i ? " on" : ""}${until !== null && keys[i] > today ? " future" : ""}`}
+                  x={x0(i)} y={top} width={barW} height={plotH} rx={radius} />
           ))}
+          {/* time travel: where the moment shown falls in this month */}
+          {momentAt >= 0 && (
+            <line className="moment-line" x1={x0(momentAt) + barW + gap / 2} x2={x0(momentAt) + barW + gap / 2} y1={top - 6} y2={base + 4} />
+          )}
           {avg > 0 && (
             <g className="avg" aria-hidden="true">
               <line x1={left} x2={left + plotW} y1={y(avg)} y2={y(avg)} />
@@ -492,10 +512,12 @@ function streaks(days: ActivityDay[], today: string): { current: Streak; longest
 
 /** A year of days, one square each (weeks left to right, Sunday on top), with the memory's lifetime numbers above it.
  *  Click a day to show its month in the chart above. */
-function YearCard({ days, graph, month, onMonth }: { days: ActivityDay[]; graph: MemoryGraph | null; month: string; onMonth: (m: string) => void }) {
+function YearCard({ days, graph, month, onMonth, until }: {
+  days: ActivityDay[]; graph: MemoryGraph | null; month: string; onMonth: (m: string) => void; until: number | null;
+}) {
   const [wrap, width] = useWidth(900);
   const [hover, setHover] = useState<{ key: string; n: number; x: number; y: number } | null>(null);
-  const today = keyOf(Date.now());
+  const today = keyOf(until ?? Date.now()); // time travel: the year ends at the moment shown
   const byDay = useMemo(() => new Map(days.map((d) => [d.day, d.evidence])), [days]);
   const lastDay = days.filter(active).at(-1)?.day ?? today;
   // end with this week while the memory was fed within the year; otherwise with its last active week
@@ -630,43 +652,148 @@ const more = (label: string, run: () => void) => <button className="link-btn" on
 
 /* ------------------------------------------------------------- attention */
 function AttentionCard({ items }: { items: Attention[] }) {
-  const { openFact, openFacts, setSettle } = useMesh();
+  const { openFact, openFacts, setSettle, asOf } = useMesh();
+  // one chip per kind, with its count: a quick filter when one kind (36 disputes) would hide the others
+  const [kind, setKind] = useState<string | null>(null);
+  const kinds = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const i of items) n.set(i.kind, (n.get(i.kind) ?? 0) + 1);
+    return [...n];
+  }, [items]);
+  const shown = kind ? items.filter((i) => i.kind === kind) : items;
+  const tone: Record<string, string> = { Dispute: "bad", Question: "warn", Unverified: "warn", Stale: "warn", Flag: "warn" };
+  const word: Record<string, (n: number) => string> = {
+    Dispute: (n) => (n === 1 ? "dispute" : "disputes"), Question: (n) => (n === 1 ? "question" : "questions"),
+    Unverified: () => "unverified", Stale: () => "stale", Flag: (n) => (n === 1 ? "flag" : "flags"),
+  };
   return (
     <ListCard title="Needs attention" count={items.length}
               action={items.length > 6 ? more(`All ${num(items.length)}`, () => openFacts("attention")) : undefined}
               empty={items.length === 0 ? <Empty icon={<Flag size={18} />} title="Nothing waits for you">No disputes, open questions or flags.</Empty> : undefined}>
-      {items.slice(0, 6).map((i) => {
+      {kinds.length > 1 && (
+        <div className="chg-head">
+          <div className="chg-summary" role="group" aria-label="Show one kind">
+            {kinds.map(([k, n]) => (
+              <button key={k} className={`chg-chip ${tone[k] ?? ""}${kind === k ? " on" : ""}`} aria-pressed={kind === k}
+                      onClick={() => setKind(kind === k ? null : k)}>
+                <i /><NumberFlow value={n} /> {word[k] ? word[k](n) : k.toLowerCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {shown.slice(0, 6).map((i, index) => {
         const Icon = i.icon;
-        return <Line key={i.id} icon={<Icon size={16} strokeWidth={1.8} />} tone={i.tone} title={i.title} detail={i.detail}
-                     meta={<Tip content={i.kind}><span>{i.meta}</span></Tip>} onOpen={i.fact ? () => openFact(i.fact!) : () => openFacts("attention")}
-                     action={i.settle ? { label: i.settle.label, run: () => setSettle(i.settle!.target) } : undefined} />;
+        return (
+          <div key={i.id} className="chg-row" style={{ "--i": index } as CSSProperties}>
+            <Line icon={<Icon size={16} strokeWidth={1.8} />} tone={i.tone} title={i.title} detail={i.detail}
+                  meta={<Tip content={i.kind}><span>{i.meta}</span></Tip>} onOpen={i.fact ? () => openFact(i.fact!) : () => openFacts("attention")}
+                  action={i.settle && asOf === null ? { label: i.settle.label, run: () => setSettle(i.settle!.target) } : undefined} />
+          </div>
+        );
       })}
     </ListCard>
   );
 }
 
 /* ---------------------------------------------------------------- changes */
-// The latest decisions that changed what the memory holds: changes, corrections and what it set aside first;
-// new values fill the card only when there are fewer of those.
-function ChangesCard({ decisions, catalog }: { decisions: Decision[]; catalog: Catalog }) {
-  const { go, openFact } = useMesh();
-  const names = useMemo(() => new Map(catalog.subjects.map((s) => [s.entity, s.name])), [catalog]);
-  const changed = decisions.filter((d) => ["replace", "modify", "defer"].includes(d.action) && d.fact);
-  const shown = (changed.length >= 6 ? changed : [...changed, ...decisions.filter((d) => d.action === "record" && d.fact)])
-    .slice(0, 6).sort((a, b) => b.seq - a.seq);
+// What changed, ambient rather than interruptive: since your last visit (remembered per browser), over the memory's
+// last week of evidence when nothing came in since, and between the moment shown and now while time-travelling.
+// Each change says what it was and what it is now, and opens its fact.
+const KIND: Record<ChangeKind, { label: string; chip: (n: number) => string; tone: Tone; icon: typeof Flag }> = {
+  new: { label: "New", chip: () => "new", tone: "ok", icon: Plus },
+  changed: { label: "Changed", chip: () => "changed", tone: "accent", icon: ArrowRightLeft },
+  disputed: { label: "Disputed", chip: () => "disputed", tone: "bad", icon: TriangleAlert },
+  settled: { label: "Settled", chip: () => "settled", tone: "ok", icon: Scale },
+  ended: { label: "Ended", chip: () => "ended", tone: "mute", icon: CircleSlash },
+  stale: { label: "Went stale", chip: () => "went stale", tone: "warn", icon: Clock3 },
+  question: { label: "Question", chip: (n) => (n === 1 ? "question" : "questions"), tone: "warn", icon: CircleHelp },
+  answered: { label: "Answered", chip: () => "answered", tone: "ok", icon: CircleCheck },
+};
+const ORDER: ChangeKind[] = ["changed", "disputed", "settled", "new", "stale", "question", "answered", "ended"];
+
+/** The visit before this one: read once per browser session; this visit becomes the next one's baseline. */
+function useLastVisit(memory: string): number | null {
+  const [prev] = useState(() => {
+    const key = `mm-visit:${memory}`, kept = sessionStorage.getItem(`${key}:base`);
+    if (kept !== null) return kept ? Number(kept) : null;
+    const stored = localStorage.getItem(key);
+    sessionStorage.setItem(`${key}:base`, stored ?? "");
+    localStorage.setItem(key, String(Date.now()));
+    return stored ? Number(stored) : null;
+  });
+  return prev;
+}
+
+function Transition({ c }: { c: Change }) {
+  const show = (x: FactState | null) => (!x ? "—" : x.status === "disputed" ? (x.alternatives as unknown[]).map(value).join(" vs ")
+    : c.fact.member ? (x.value === false ? "no longer" : "holds") : x.shown ?? value(x.value));
+  switch (c.kind) {
+    case "new": return <span className="tx"><span className="val sm">{show(c.after)}</span></span>;
+    case "changed":
+    case "settled":
+      return <span className="tx"><span className="val sm old">{show(c.before)}</span><ArrowRight size={12} className="tx-arrow" /><span className="val sm">{show(c.after)}</span></span>;
+    case "disputed":
+      return <span className="tx">{c.before && <><span className="val sm old">{show(c.before)}</span><ArrowRight size={12} className="tx-arrow" /></>}<span className="val sm bad">{show(c.after)}</span></span>;
+    case "ended": return <span className="tx"><span className="val sm old">{show(c.before)}</span><span className="muted">no longer held</span></span>;
+    case "stale": return <span className="muted">not confirmed since {c.confirmed ? DAY_MON.format(ms(c.confirmed)) : "a while"}</span>;
+    case "question": return <span className="muted">{c.question}</span>;
+    case "answered": return <span className="muted">its missing context was given</span>;
+  }
+}
+
+function ChangesCard({ catalog }: { catalog: Catalog }) {
+  const { route, asOf, openFact, version } = useMesh();
+  const memory = route.memory!;
+  const visited = useLastVisit(memory);
+  const [seenAt, setSeenAt] = useState<number | null>(null);
+  const [all, setAll] = useState(false);
+  const [data, setData] = useState<Changes | null>(null);
+  const clock = ms(catalog.clock) || Date.now();
+  const baseline = seenAt ?? visited;
+  const mode = asOf !== null ? "moment" : baseline !== null && baseline < clock ? "visit" : "week";
+  const since = mode === "moment" ? asOf! : mode === "visit" ? baseline! : clock - 7 * DAY_MS;
+
+  useEffect(() => {
+    let live = true;
+    api.changes(memory, new Date(since).toISOString()).then((r) => live && setData(r)).catch(() => live && setData(null));
+    return () => { live = false; };
+  }, [memory, since, version]);
+
+  const changes = data?.changes ?? [];
+  const shown = all ? changes : changes.slice(0, 6);
+  const window = mode === "moment" ? `between ${DAY_MON.format(asOf!)} and now`
+    : mode === "visit" ? `since your last visit, ${DAY_MON.format(baseline!)}`
+    : `in the last week of evidence, ${DAY_MON.format(clock - 7 * DAY_MS)} to ${DAY_MON.format(clock)}`;
+  const counts = ORDER.filter((k) => data?.counts[k]);
   return (
-    <ListCard title="Recent changes" action={more("All activity", () => go("activity"))}
-              empty={shown.length === 0 ? <Empty icon={<GitCommitVertical size={18} />} title="Nothing yet">Changes appear here as evidence arrives.</Empty> : undefined}>
-      {shown.map((d) => {
-        const a = ACTION[d.action] ?? { label: d.action, tone: "mute" as Tone };
-        const f = d.fact!;
-        return (
-          <Line key={d.seq} icon={<span className={`act-dot ${a.tone}`} />} tone={a.tone}
-                title={<>{names.get(f.entity) ?? f.entity}<span className="muted"> · {attr(f.attribute)}{Object.keys(f.context).length ? ` · ${ctx(f.context)}` : ""}</span></>}
-                detail={<><span className={`act-word ${a.tone}`}>{a.label}</span>{d.value !== undefined && <span className="val sm">{stated(d.value, f.member)}</span>}<span className="faint"> · {d.source}</span></>}
-                meta={<Tip content={when(d.at)}><span>{short(d.at)}</span></Tip>} onOpen={() => openFact(f)} />
-        );
-      })}
+    <ListCard title="What changed" count={changes.length}
+              action={mode === "visit" ? <button className="link-btn" onClick={() => setSeenAt(Date.now())}>Mark as seen</button>
+                : changes.length > 6 ? more(all ? "Fewer" : `All ${num(changes.length)}`, () => setAll((a) => !a)) : undefined}
+              empty={data && changes.length === 0 ? <Empty icon={<GitCommitVertical size={18} />} title="Nothing changed">Nothing changed {window}.</Empty> : undefined}>
+      <div className="chg-head">
+        <span className="muted small">{window[0].toUpperCase() + window.slice(1)}</span>
+        <div className="chg-summary">
+          {counts.map((k) => (
+            <span key={k} className={`chg-chip ${KIND[k].tone}`}><i /><NumberFlow value={data!.counts[k] ?? 0} /> {KIND[k].chip(data!.counts[k] ?? 0)}</span>
+          ))}
+        </div>
+      </div>
+      <div className={`chg-list${all ? " all" : ""}`}>
+        {shown.map((c, i) => {
+          const Icon = KIND[c.kind].icon;
+          const where = [ctx(c.fact.context), c.fact.member].filter(Boolean).join(" · ");
+          return (
+            <div key={`${c.kind}-${c.fact.entity}-${c.fact.attribute}-${where}`} className="chg-row" style={{ "--i": i } as CSSProperties}>
+              <Line icon={<Icon size={16} strokeWidth={1.8} />} tone={KIND[c.kind].tone}
+                    title={<>{c.name}<span className="muted"> · {c.label}{where ? ` · ${where}` : ""}</span></>}
+                    detail={<Transition c={c} />}
+                    meta={<Tip content={`${KIND[c.kind].label}${c.at ? ` · ${when(c.at)}` : ""}`}><span>{c.at ? DAY_MON.format(ms(c.at)) : ""}</span></Tip>}
+                    onOpen={() => openFact(c.fact)} />
+            </div>
+          );
+        })}
+      </div>
     </ListCard>
   );
 }

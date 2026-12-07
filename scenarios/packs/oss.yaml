@@ -50,6 +50,7 @@ attributes:
     establish_min: 75
     change_min: 80
   project.latest_release:
+    stale_after: 7d  # confirm at least this often
     label: Latest release
     description: The newest tagged build
     entity_type: project
@@ -64,6 +65,7 @@ attributes:
     establish_min: 75
     change_min: 80
   bench.tokens_per_s:
+    stale_after: 60d  # confirm at least this often
     label: Tokens per second
     description: Generation speed for one model on one backend
     entity_type: project
@@ -75,6 +77,7 @@ attributes:
     change_min: 85
     conflict_window_seconds: 7200
   local.binary:
+    stale_after: 3d  # confirm at least this often
     label: Built
     description: When a binary in the local build was last compiled
     entity_type: local
@@ -84,6 +87,7 @@ attributes:
     establish_min: 90
     change_min: 90
   local.commit:
+    stale_after: 3d  # confirm at least this often
     label: Checked out at
     description: The commit the local checkout is at
     entity_type: local

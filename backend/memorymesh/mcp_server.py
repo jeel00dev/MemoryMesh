@@ -2,7 +2,7 @@
 
     claude mcp add memorymesh -- uv --directory /path/to/backend run mm mcp --memory fleet
 
-The tools are the five verbs, `ask` for plain-language questions, and `catalog`. They work on one memory, chosen at start.
+The tools are the five verbs, `ask` for plain-language questions, `changes` to catch up, and `catalog`. They work on one memory, chosen at start.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ when something was true (true_at) and what was known at a time (known_at). It ne
 corrections, disputes and late news are kept and explained.
 
 Start with `catalog` to see the subjects, the attributes you can state and the source ids.
-Use `ask` for a question in plain words when you are not sure of the names, `remember` to record what you observe (prefer typed facts; plain text is read by a local
+Call `changes` with the time of your last session to catch up. Use `ask` for a question in plain words when you are not sure of the names, `remember` to record what you observe (prefer typed facts; plain text is read by a local
 model in the background), `recall` to ask what holds, `why` for the evidence behind an answer,
 `history` for how a fact and the belief about it changed, and `which` for fleet-wide questions.
 Times are ISO 8601 or phrases like "yesterday 18:00" (UTC). Context is an object like {"env": "prod"}."""
@@ -122,6 +122,14 @@ def build_server(memory: str, dsn: str | None = None) -> MCPServer:
         Example: which("runtime.python_eol", true, {"env": "prod"}) lists production servers on an
         end-of-life Python."""
         return mesh().which(memory, attribute, value, context, true_at, known_at)
+
+    @server.tool(annotations=READ)
+    @explained
+    def changes(since: str, until: str | None = None) -> dict[str, Any]:
+        """What changed in the memory between `since` and `until` (default now): new facts, changed values, disputes
+        opened and settled, questions asked and answered, facts gone stale. Call it at the start of a session with
+        the time of your last one to catch up."""
+        return mesh().changes(memory, since, until)
 
     @server.tool(annotations=READ)
     @explained

@@ -20,7 +20,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -31,10 +31,11 @@ from .engine import Engine, EntityDef
 from .extract import Extractor
 from .inputs import ClaimIn, ObservationIn
 from .llm import LocalLLM
-from .model import Decision, Key, Modality, parse_scope_key, utc
+from .model import Decision, Key, Modality, canonical_json, parse_scope_key, utc
 from .policy import DomainPack
 from .query import Answer, Evidence, Memory
 from .store import Store, connect
+from .story import tell
 from .timeparse import resolve
 
 Kind = Literal["observed", "reported", "planned", "hypothetical"]
@@ -199,6 +200,16 @@ def _day(t: datetime | None) -> str:
     return f"{t.day} {t:%b %Y}" if t else ""
 
 
+def _freshness(spec: Any, confirmed: datetime | None, at: datetime) -> dict[str, Any]:
+    """For an attribute that should be confirmed every so often: when the held value was last confirmed by
+    independent support, and from when it counts as stale (null while fresh)."""
+    window = spec.stale_window
+    if window is None:
+        return {}
+    stale = confirmed + window if confirmed and at - confirmed > window else None
+    return {"confirmed": confirmed, "confirm_every": spec.stale_after, "stale": stale}
+
+
 def _describe(name: str, label: str, answer: dict[str, Any]) -> str:
     """One answer in a sentence: the value and since when, the dispute, or why there is none."""
     context = answer["fact"]["context"]
@@ -210,7 +221,8 @@ def _describe(name: str, label: str, answer: dict[str, Any]) -> str:
         since = f" since {_day(answer['since'])}" if answer.get("since") else ""
         by = (f", per {sources[0]}" if len(sources) == 1 else f", per {sources[0]} and {sources[1]}" if len(sources) == 2
               else f", per {sources[0]}, {sources[1]} and others" if sources else "")
-        return f"{head}: {answer['shown']}{since}{by}."
+        stale = f" Not confirmed since {_day(answer['confirmed'])}." if answer.get("stale") else ""
+        return f"{head}: {answer['shown']}{since}{by}.{stale}"
     if answer["status"] == "disputed":
         sides = " vs ".join(show_value(a["value"]) for a in answer["alternatives"])
         return f"{head} is disputed: {sides}, at equal weight."
@@ -293,9 +305,15 @@ class MeshService:
                true_at: str | datetime | None = None, known_at: str | datetime | None = None,
                member: str | None = None) -> dict[str, Any]:
         key = self._key(tenant, entity, attribute, context or {}, member)
+        valid_at = when(true_at, field="true_at")
         answers = self.memory.ask(tenant, key.entity, attribute, context or {}, member=member,
-                                  valid_at=when(true_at, field="true_at"), known_by=when(known_at, field="known_at"))
+                                  valid_at=valid_at, known_by=when(known_at, field="known_at"))
         views = [answer_view(a) for a in answers]
+        spec, reference = self._pack(tenant).attribute(attribute), valid_at or datetime.now(UTC)
+        for view in views:
+            if view["status"] == "accepted":
+                support = [e["recorded_at"] for e in view["evidence"] if e["recorded_at"] <= reference]
+                view.update(_freshness(spec, max(support, default=None), reference))
         note = None
         if len(views) > 1 and not any(a.member for a in answers):
             dims = sorted({d for a in answers for d in a.scope})
@@ -345,9 +363,14 @@ class MeshService:
         decisions = [_ledger_view(r) for k in (premises if spec.derived else [key])
                      for r in self.store.decisions_of_key(tenant, k)]
         clock = self.store.tenant(tenant)["last_recorded_at"]
-        return {"fact": fact_view(key), "description": spec.description, "derived": spec.derived,
-                "derived_from": [fact_view(k) for k in premises] if spec.derived else [],
-                "clock": clock, "beliefs": beliefs, "evidence": evidence, "decisions": decisions}
+        result = {"fact": fact_view(key), "description": spec.description, "derived": spec.derived,
+                  "derived_from": [fact_view(k) for k in premises] if spec.derived else [],
+                  "clock": clock, "beliefs": beliefs, "evidence": evidence, "decisions": decisions}
+        now = datetime.now(UTC)
+        answer = next((a for a in self.recall(tenant, key.entity, attribute, key.scope, None, None, key.member or None)["answers"]
+                       if a["fact"]["context"] == key.scope), None)
+        result["story"] = tell(result, spec, now, answer)
+        return result
 
     # --------------------------------------------------------------- which
     def which(self, tenant: str, attribute: str, value: Any, context: dict[str, str] | None = None,
@@ -564,6 +587,111 @@ class MeshService:
                                                    quotes=obs["quotes"], reported_at=obs["reported_at"]))
         return {**result, "answered": {"claim": request.claim, "context": request.context}}
 
+    # ------------------------------------------------------------- changes
+    def changes(self, tenant: str, since: str | datetime, until: str | datetime | None = None,
+                limit: int = 200) -> dict[str, Any]:
+        """What changed in what the memory holds between two moments, each as known then: new facts, changed values,
+        disputes opened and settled, facts that ended, open questions asked and answered, and facts that went stale.
+        Newest first. An agent starting a session asks for the changes since its last one."""
+        pack = self._pack(tenant)
+        t0 = when(since, field="since")
+        if t0 is None:
+            raise MeshError("bad_time", "since is required", "Give a time, e.g. since=2026-12-01 or since=yesterday.", 422)
+        t1 = when(until, field="until") or datetime.now(UTC)
+        names = {e["id"]: e["name"] or e["id"] for e in self.store.entities(tenant)}
+
+        def snapshot(t: datetime) -> dict[tuple[str, str, str, str], dict[str, Any]]:
+            return {(r["entity_id"], r["attribute"], r["scope_key"], r["member"]): r
+                    for r in self.store.beliefs_known_at(tenant, t)}
+
+        def state(r: dict[str, Any] | None) -> dict[str, Any] | None:
+            if r is None:
+                return None
+            return {"status": r["status"], "value": r["value"],
+                    "shown": show_value(r["value"]) if r["status"] == "accepted" else None,
+                    "alternatives": r["alternatives"], "since": r["since"]}
+
+        def item(kind: str, k: tuple[str, str, str, str], at: datetime | None, before=None, after=None, **extra) -> dict:
+            entity, attribute, scope, member = k
+            spec = pack.attributes.get(attribute)
+            return {"kind": kind, "at": at, "fact": {"entity": entity, "attribute": attribute,
+                                                     "context": parse_scope_key(scope), **({"member": member} if member else {})},
+                    "name": names.get(entity, entity), "label": (spec.label if spec else "") or attribute,
+                    "before": state(before), "after": state(after), **extra}
+
+        old, new = snapshot(t0), snapshot(t1)
+        items: list[dict[str, Any]] = []
+        for k in old.keys() | new.keys():
+            b, a = old.get(k), new.get(k)
+            if b and a and b["status"] == a["status"] and canonical_json(b["value"]) == canonical_json(a["value"]) \
+                    and canonical_json(b["alternatives"]) == canonical_json(a["alternatives"]):
+                continue
+            if a is None:
+                items.append(item("ended", k, b["forgotten"] or b["until"], before=b))
+            elif b is None:
+                items.append(item("new" if a["status"] == "accepted" else "disputed", k, a["learned"], after=a))
+            elif a["status"] == "disputed":
+                items.append(item("disputed", k, a["learned"], before=b, after=a))
+            elif b["status"] == "disputed":
+                items.append(item("settled", k, a["learned"], before=b, after=a))
+            else:
+                items.append(item("changed", k, a["learned"], before=b, after=a))
+
+        # Questions asked and answered between the two moments.
+        asked_then = {q["id"] for q in self.store.open_questions(tenant, t0)}
+        open_now = self.store.open_questions(tenant, t1)
+        for q in open_now:
+            if q["id"] not in asked_then:
+                items.append(item("question", (q["entity_id"], q["attribute"], "", ""), q["recorded_at"],
+                                  question=f"Which {q['status_reason'].removeprefix('missing ')} does this apply to?"))
+        answered = asked_then - {q["id"] for q in open_now}
+        if answered:
+            for c in self.store.claim_rows(tenant, sorted(answered)).values():
+                items.append(item("answered", (c["entity_id"], c["attribute"], "", ""), None))
+
+        # Facts that went stale between the two moments.
+        then, now = self.store.confirmations(tenant, t0), self.store.confirmations(tenant, t1)
+        for k, a in new.items():
+            spec = pack.attributes.get(k[1])
+            if a["status"] != "accepted" or spec is None or spec.stale_window is None:
+                continue
+            fresh_now = _freshness(spec, now.get(k), t1)
+            was = old.get(k)
+            fresh_then = _freshness(spec, then.get(k), t0) if was and was["status"] == "accepted" else {}
+            if fresh_now.get("stale") and not fresh_then.get("stale") and fresh_now["stale"] > t0:
+                items.append(item("stale", k, fresh_now["stale"], after=a, confirmed=fresh_now.get("confirmed")))
+
+        items.sort(key=lambda i: i["at"] or t0, reverse=True)
+        counts: dict[str, int] = {}
+        for i in items:
+            counts[i["kind"]] = counts.get(i["kind"], 0) + 1
+        return {"since": t0, "until": t1, "counts": counts, "changes": items[:limit]}
+
+    def timeline(self, tenant: str) -> dict[str, Any]:
+        """The memory's life for a time scrubber: facts held and disputed at each step (as known then), evidence and
+        changes per step, and the moments that changed something."""
+        pack = self._pack(tenant)
+        first = self.store.conn.execute("SELECT min(recorded_at) AS t FROM observation WHERE tenant = %s",
+                                        (tenant,)).fetchone()["t"]
+        end = datetime.now(UTC)
+        if first is None:
+            return {"start": None, "end": end, "step": None, "points": [], "moments": []}
+        step = "1 day" if end - first <= timedelta(days=62) else "1 week"
+        names = {e["id"]: e["name"] or e["id"] for e in self.store.entities(tenant)}
+        moments = []
+        for m in self.store.moments(tenant, limit=1000):
+            spec = pack.attributes.get(m["attribute"])
+            moments.append({"at": m["at"], "action": m["action"], "name": names.get(m["entity_id"], m["entity_id"]),
+                            "label": (spec.label if spec else "") or m["attribute"],
+                            "fact": {"entity": m["entity_id"], "attribute": m["attribute"], "context": m["scope"] or {},
+                                     **({"member": m["member"]} if m["member"] else {})},
+                            # a member of a many-valued fact is the news ("Flash attention"), not "true"
+                            "value": m["member"] or m["claim_member"] or (show_value(m["value"]) if m["value"] is not None else None)})
+        points = self.store.timeline(tenant, first, end, step)
+        if points and points[-1]["at"] < end:  # end on now
+            points += self.store.timeline(tenant, end, end, step)
+        return {"start": first, "end": end, "step": step, "points": points, "moments": moments}
+
     # ------------------------------------------------------------ memories
     def memories(self) -> list[dict[str, Any]]:
         return [{"tenant": t["id"], "domain": t["pack"], "clock": t["last_recorded_at"], **self.store.counts(t["id"])}
@@ -647,14 +775,19 @@ class MeshService:
         return {"memory": tenant, "domain": domain, **self.store.counts(tenant)}
 
     # ------------------------------------------------------------- catalog
-    def catalog(self, tenant: str) -> dict[str, Any]:
+    def catalog(self, tenant: str, at: str | datetime | None = None) -> dict[str, Any]:
+        """What the memory holds now, or at the moment `at` as it was known then (time travel)."""
         pack = self._pack(tenant)
         row = self.store.tenant(tenant)
-        now = datetime.now(UTC)
+        moment = when(at, field="at")
+        now = moment or datetime.now(UTC)
         entities = {r["id"]: r for r in self.store.entities(tenant)}
-        stats = {(r["entity_id"], r["attribute"], r["scope_key"], r["member"]): r for r in self.store.fact_stats(tenant)}
+        stats = {(r["entity_id"], r["attribute"], r["scope_key"], r["member"]): r
+                 for r in self.store.fact_stats(tenant, moment)}
         current = {(r["entity_id"], r["attribute"], r["scope_key"], r["member"]): r
-                   for r in self.store.current_beliefs_at(tenant, now)}
+                   for r in (self.store.beliefs_known_at(tenant, moment) if moment
+                             else self.store.current_beliefs_at(tenant, now))}
+        confirmed = self.store.confirmations(tenant, now)
         subjects: dict[str, list[dict[str, Any]]] = {}
         for k in sorted(set(stats) | set(current)):
             entity, attribute, scope, member = k
@@ -672,15 +805,18 @@ class MeshService:
                 "value": b["value"] if b else None, "shown": show_value(b["value"]) if b and b["status"] == "accepted" else None,
                 "alternatives": b["alternatives"] if b else [], "since": b["since"] if b else None,
                 "evidence": s["evidence"] if s else 0, "last_recorded": s["last_recorded"] if s else None,
+                **(_freshness(pack.attribute(attribute), confirmed.get(k), now) if b and b["status"] == "accepted" else {}),
             })
         questions = [{"claim": q["id"], "observation": q["observation_id"], "entity": q["entity_id"],
                       "attribute": q["attribute"], "value": q["value"], "source": q["source_name"],
                       "text": q["content"], "question": f"Which {q['status_reason'].removeprefix('missing ')} "
                       f"does this apply to?", "recorded_at": q["recorded_at"], "context": q["scope"] or {},
                       "missing": q["status_reason"].removeprefix("missing ").split(", ")}
-                     for q in self.store.open_questions(tenant)]
+                     for q in self.store.open_questions(tenant, moment)]
+        clock = row["last_recorded_at"]
         return {
-            "tenant": tenant, "clock": row["last_recorded_at"], "counts": self.store.counts(tenant),
+            "tenant": tenant, "at": moment, "clock": min(clock, moment) if moment and clock else clock,
+            "counts": self.store.counts(tenant, moment),
             "domain": {"pack": pack.pack, "version": pack.version, "description": pack.description,
                        "map": pack.map.model_dump()},
             "sources": [{"id": s["id"], "name": s["name"], "kind": s["kind"],
@@ -693,7 +829,8 @@ class MeshService:
                             "ref": spec.ref, "scope_refs": spec.scope_refs, "relation": spec.relation,
                             # the weight a source needs: to count as support, to set a first value, to change one
                             "thresholds": {"counts": spec.min_authority, "first_value": spec.establish_min,
-                                           "change": spec.change_min}}
+                                           "change": spec.change_min},
+                            **({"confirm_every": spec.stale_after} if spec.stale_after else {})}
                            for name, spec in pack.attributes.items()],
             "subjects": [{"entity": e, "name": (entities.get(e) or {}).get("name") or e,
                           "type": (entities.get(e) or {}).get("type"), "facts": facts}
@@ -703,12 +840,15 @@ class MeshService:
 
     # -------------------------------------------------------------- ledger
     def ledger(self, tenant: str, after: int | None = None, limit: int = 50, *, before: int | None = None,
-               actions: list[str] | None = None, entity: str | None = None, text: str | None = None) -> dict[str, Any]:
+               actions: list[str] | None = None, entity: str | None = None, text: str | None = None,
+               until: str | datetime | None = None) -> dict[str, Any]:
         """Decisions newest first (`before` pages back), filtered by action, subject or words; with the number of
         decisions per action over the whole memory, and recent messages for the local model."""
         self._pack(tenant)
-        rows = self.store.ledger(tenant, after, limit, before=before, actions=actions or None, entity=entity, text=text)
-        return {"decisions": [_ledger_view(r) for r in rows], "counts": self.store.decision_counts(tenant),
+        moment = when(until, field="until")
+        rows = self.store.ledger(tenant, after, limit, before=before, actions=actions or None, entity=entity, text=text,
+                                 until=moment)
+        return {"decisions": [_ledger_view(r) for r in rows], "counts": self.store.decision_counts(tenant, moment),
                 "inbox": [_inbox_view(r) for r in self.store.inbox_recent(tenant)]}
 
     # ------------------------------------------------------------- lineage

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from importlib import resources
 from typing import Any
 
@@ -607,15 +607,80 @@ class Store:
     def sources(self, tenant: str) -> list[dict[str, Any]]:
         return self.conn.execute("SELECT id, kind, name FROM source WHERE tenant = %s ORDER BY id", (tenant,)).fetchall()
 
-    def fact_stats(self, tenant: str) -> list[dict[str, Any]]:
-        """Every asserted key with its amount of evidence and latest arrival."""
+    # ------------------------------------------------ as known at a moment
+    # The default reads use the latest knowledge and the current-belief indexes. These answer "what did the
+    # memory hold at K, as it knew it at K" for time travel; claim statuses are the latest ones (a claim's status
+    # is not versioned), which matters only for the reason a fact had no answer.
+    def beliefs_known_at(self, tenant: str, at: datetime) -> list[dict[str, Any]]:
         return self.conn.execute(
-            """SELECT entity_id, attribute, scope_key, member, count(*) AS evidence, max(recorded_at) AS last_recorded,
-                      count(*) FILTER (WHERE superseded_by IS NULL AND retracted_by IS NULL) AS live,
-                      array_agg(DISTINCT status) AS statuses
-               FROM claim WHERE tenant = %s AND status <> 'needs_scope'
-               GROUP BY entity_id, attribute, scope_key, member""",
-            (tenant,),
+            """SELECT entity_id, attribute, scope_key, member, status, value, alternatives, derived,
+                      lower(valid) AS since, upper(valid) AS until, start_exact,
+                      lower(known) AS learned, upper(known) AS forgotten
+               FROM belief WHERE tenant = %(t)s AND known @> %(k)s::timestamptz AND valid @> %(k)s::timestamptz""",
+            {"t": tenant, "k": at},
+        ).fetchall()
+
+    def confirmations(self, tenant: str, at: datetime) -> dict[tuple[str, str, str, str], datetime]:
+        """When each held value was last confirmed by independent support (not a copy or a weak source), as known
+        at `at`: the latest arrival among the support of the interval holding at `at`."""
+        rows = self.conn.execute(
+            """SELECT b.entity_id, b.attribute, b.scope_key, b.member, max(c.recorded_at) AS confirmed
+               FROM belief b
+               JOIN evidence e ON e.tenant = b.tenant AND e.entity_id = b.entity_id AND e.attribute = b.attribute
+                    AND e.scope_key = b.scope_key AND e.member = b.member AND e.role = 'support'
+                    AND e.known @> %(k)s::timestamptz AND e.at >= lower(b.valid) AND e.at <= %(k)s
+               JOIN claim c ON c.tenant = e.tenant AND c.id = e.claim_id AND c.recorded_at <= %(k)s
+               WHERE b.tenant = %(t)s AND b.status = 'accepted'
+                 AND b.known @> %(k)s::timestamptz AND b.valid @> %(k)s::timestamptz
+               GROUP BY b.entity_id, b.attribute, b.scope_key, b.member""",
+            {"t": tenant, "k": at},
+        ).fetchall()
+        return {(r["entity_id"], r["attribute"], r["scope_key"], r["member"]): r["confirmed"] for r in rows}
+
+    def timeline(self, tenant: str, start: datetime, end: datetime, step: str = "1 week") -> list[dict[str, Any]]:
+        """For each step from `start` to `end`: facts held and disputed then (as known then), evidence that arrived
+        in the step, and the decisions that changed something."""
+        return self.conn.execute(
+            """WITH steps AS (SELECT k FROM generate_series(%(s)s::timestamptz, %(e)s::timestamptz, %(step)s::interval) AS k)
+               SELECT k AS at,
+                      (SELECT count(*) FILTER (WHERE b.status = 'accepted') FROM belief b WHERE b.tenant = %(t)s
+                         AND b.known @> k AND b.valid @> k) AS facts,
+                      (SELECT count(*) FILTER (WHERE b.status = 'disputed') FROM belief b WHERE b.tenant = %(t)s
+                         AND b.known @> k AND b.valid @> k) AS disputed,
+                      (SELECT count(*) FROM observation o WHERE o.tenant = %(t)s
+                         AND o.recorded_at > k - %(step)s::interval AND o.recorded_at <= k) AS evidence,
+                      (SELECT count(*) FROM decision d WHERE d.tenant = %(t)s AND d.action IN ('replace', 'modify')
+                         AND d.decided_at > k - %(step)s::interval AND d.decided_at <= k) AS changes
+               FROM steps ORDER BY k""",
+            {"t": tenant, "s": start, "e": end, "step": step},
+        ).fetchall()
+
+    def moments(self, tenant: str, limit: int = 40) -> list[dict[str, Any]]:
+        """Decisions that changed what the memory holds (changes and corrections), newest first: the marks on a
+        timeline worth stopping at."""
+        return self.conn.execute(
+            """SELECT d.decided_at AS at, d.action, d.entity_id, d.attribute, d.scope, d.member, c.value, c.member AS claim_member
+               FROM decision d LEFT JOIN claim c ON c.tenant = d.tenant AND c.id = d.claim_id
+               WHERE d.tenant = %s AND d.action IN ('replace', 'modify') AND d.entity_id IS NOT NULL
+               ORDER BY d.decided_at DESC, d.seq DESC LIMIT %s""",
+            (tenant, limit),
+        ).fetchall()
+
+    def fact_stats(self, tenant: str, at: datetime | None = None) -> list[dict[str, Any]]:
+        """Every asserted key with its amount of evidence and latest arrival (up to `at`: what had arrived by then,
+        and what was not yet corrected or withdrawn then)."""
+        return self.conn.execute(
+            """SELECT c.entity_id, c.attribute, c.scope_key, c.member, count(*) AS evidence,
+                      max(c.recorded_at) AS last_recorded,
+                      count(*) FILTER (WHERE (c.superseded_by IS NULL OR sup.recorded_at > %(k)s)
+                                         AND (c.retracted_by IS NULL OR ret.recorded_at > %(k)s)) AS live,
+                      array_agg(DISTINCT c.status) AS statuses
+               FROM claim c
+               LEFT JOIN observation sup ON sup.tenant = c.tenant AND sup.id = c.superseded_by
+               LEFT JOIN observation ret ON ret.tenant = c.tenant AND ret.id = c.retracted_by
+               WHERE c.tenant = %(t)s AND c.status <> 'needs_scope' AND c.recorded_at <= %(k)s
+               GROUP BY c.entity_id, c.attribute, c.scope_key, c.member""",
+            {"t": tenant, "k": at or datetime.max.replace(tzinfo=UTC)},
         ).fetchall()
 
     def activity_by_day(self, tenant: str) -> dict[str, list[dict[str, Any]]]:
@@ -670,25 +735,37 @@ class Store:
             (tenant, valid_at),
         ).fetchall()
 
-    def open_questions(self, tenant: str) -> list[dict[str, Any]]:
-        """Claims set aside because their context is missing."""
+    def open_questions(self, tenant: str, at: datetime | None = None) -> list[dict[str, Any]]:
+        """Claims set aside because their context is missing (open at `at`: asked by then, not yet answered)."""
         return self.conn.execute(
             """SELECT c.id, c.observation_id, c.entity_id, c.attribute, c.value, c.scope, c.status_reason, c.recorded_at,
                       o.content, s.name AS source_name
                FROM claim c JOIN observation o ON o.tenant = c.tenant AND o.id = c.observation_id
                JOIN source s ON s.tenant = c.tenant AND s.id = c.source_id
-               WHERE c.tenant = %s AND c.status = 'needs_scope' AND c.superseded_by IS NULL AND c.retracted_by IS NULL
+               LEFT JOIN observation sup ON sup.tenant = c.tenant AND sup.id = c.superseded_by
+               LEFT JOIN observation ret ON ret.tenant = c.tenant AND ret.id = c.retracted_by
+               WHERE c.tenant = %(t)s AND c.status = 'needs_scope' AND c.recorded_at <= %(k)s
+                 AND (c.superseded_by IS NULL OR sup.recorded_at > %(k)s)
+                 AND (c.retracted_by IS NULL OR ret.recorded_at > %(k)s)
                ORDER BY c.recorded_at DESC""",
-            (tenant,),
+            {"t": tenant, "k": at or datetime.max.replace(tzinfo=UTC)},
         ).fetchall()
 
-    def counts(self, tenant: str) -> dict[str, int]:
+    def counts(self, tenant: str, at: datetime | None = None) -> dict[str, int]:
+        if at is None:
+            return self.conn.execute(
+                """SELECT (SELECT count(*) FROM observation WHERE tenant = %(t)s) AS observations,
+                          (SELECT count(*) FROM claim WHERE tenant = %(t)s) AS claims,
+                          (SELECT count(*) FROM decision WHERE tenant = %(t)s) AS decisions,
+                          (SELECT count(*) FROM entity WHERE tenant = %(t)s) AS subjects""",
+                {"t": tenant},
+            ).fetchone()
         return self.conn.execute(
-            """SELECT (SELECT count(*) FROM observation WHERE tenant = %(t)s) AS observations,
-                      (SELECT count(*) FROM claim WHERE tenant = %(t)s) AS claims,
-                      (SELECT count(*) FROM decision WHERE tenant = %(t)s) AS decisions,
-                      (SELECT count(*) FROM entity WHERE tenant = %(t)s) AS subjects""",
-            {"t": tenant},
+            """SELECT (SELECT count(*) FROM observation WHERE tenant = %(t)s AND recorded_at <= %(k)s) AS observations,
+                      (SELECT count(*) FROM claim WHERE tenant = %(t)s AND recorded_at <= %(k)s) AS claims,
+                      (SELECT count(*) FROM decision WHERE tenant = %(t)s AND decided_at <= %(k)s) AS decisions,
+                      (SELECT count(DISTINCT entity_id) FROM claim WHERE tenant = %(t)s AND recorded_at <= %(k)s) AS subjects""",
+            {"t": tenant, "k": at},
         ).fetchone()
 
     def beliefs_of_key(self, tenant: str, key: Key) -> list[dict[str, Any]]:
@@ -723,9 +800,10 @@ class Store:
         ).fetchall()
 
     def ledger(self, tenant: str, after: int | None = None, limit: int = 50, *, before: int | None = None,
-               actions: list[str] | None = None, entity: str | None = None, text: str | None = None) -> list[dict[str, Any]]:
+               actions: list[str] | None = None, entity: str | None = None, text: str | None = None,
+               until: datetime | None = None) -> list[dict[str, Any]]:
         """Decisions with their evidence text, newest first. `before` pages back; `actions`, `entity` and `text`
-        (words matched against subject, attribute, source and reason) filter."""
+        (words matched against subject, attribute, source and reason) filter; `until` keeps what was decided by then."""
         words = [f"%{w}%" for w in (text or "").split()]
         return self.conn.execute(
             """SELECT d.*, o.content AS observation_text, o.source_id, s.name AS source_name, s.kind AS source_kind,
@@ -737,17 +815,20 @@ class Store:
                  AND (%(before)s::bigint IS NULL OR d.seq < %(before)s)
                  AND (%(actions)s::text[] IS NULL OR d.action = ANY(%(actions)s::text[]))
                  AND (%(entity)s::text IS NULL OR d.entity_id = %(entity)s)
+                 AND (%(until)s::timestamptz IS NULL OR d.decided_at <= %(until)s)
                  AND (SELECT bool_and(concat_ws(' ', d.entity_id, d.attribute, s.name, d.reason) ILIKE w)
                       FROM unnest(%(words)s::text[]) AS w) IS NOT FALSE
                ORDER BY d.seq DESC LIMIT %(limit)s""",
             {"t": tenant, "after": after, "before": before, "actions": actions, "entity": entity,
-             "words": words, "limit": limit},
+             "words": words, "limit": limit, "until": until},
         ).fetchall()
 
-    def decision_counts(self, tenant: str) -> dict[str, int]:
-        """Decisions per action, over the whole memory."""
-        rows = self.conn.execute("SELECT action, count(*) AS n FROM decision WHERE tenant = %s GROUP BY action",
-                                 (tenant,)).fetchall()
+    def decision_counts(self, tenant: str, until: datetime | None = None) -> dict[str, int]:
+        """Decisions per action, over the whole memory (or up to `until`)."""
+        rows = self.conn.execute(
+            """SELECT action, count(*) AS n FROM decision
+               WHERE tenant = %s AND (%s::timestamptz IS NULL OR decided_at <= %s) GROUP BY action""",
+            (tenant, until, until)).fetchall()
         return {r["action"]: r["n"] for r in rows}
 
     def entity_lineage(self, tenant: str, entity: str) -> dict[str, list[dict[str, Any]]]:

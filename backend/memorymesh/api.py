@@ -213,9 +213,24 @@ def create_app(dsn: str | None = None, packs_dir: Path | None = None, ui_dir: Pa
 
     # ----------------------------------------------------------------- memory
     @app.get("/v1/{tenant}/catalog", tags=["memory"], dependencies=guard)
-    def catalog(m: Mesh, tenant: str) -> dict:
-        """What this memory holds now, its sources, and the vocabulary of its domain."""
-        return m.catalog(tenant)
+    def catalog(m: Mesh, tenant: str, at: str | None = None) -> dict:
+        """What this memory holds now (or at the moment `at`, as it was known then), its sources, and the
+        vocabulary of its domain. Facts that should be confirmed every so often say when they last were, and from
+        when they count as stale."""
+        return m.catalog(tenant, at)
+
+    @app.get("/v1/{tenant}/changes", tags=["memory"], dependencies=guard)
+    def changes(m: Mesh, tenant: str, since: str, until: str | None = None,
+                limit: Annotated[int, Query(ge=1, le=1000)] = 200) -> dict:
+        """What changed between `since` and `until` (default now), each as known then: new facts, changed values,
+        disputes opened and settled, facts that ended, questions asked and answered, facts that went stale."""
+        return m.changes(tenant, since, until, limit)
+
+    @app.get("/v1/{tenant}/timeline", tags=["memory"], dependencies=guard)
+    def timeline(m: Mesh, tenant: str) -> dict:
+        """The memory's life for a time scrubber: facts held and disputed per step as known then, evidence and
+        changes per step, and the moments that changed something."""
+        return m.timeline(tenant)
 
     @app.get("/v1/{tenant}/activity", tags=["memory"], dependencies=guard)
     def activity(m: Mesh, tenant: str, days: Annotated[int, Query(ge=1, le=800)] = 30) -> dict:
@@ -243,13 +258,13 @@ def create_app(dsn: str | None = None, packs_dir: Path | None = None, ui_dir: Pa
     @app.get("/v1/{tenant}/ledger", tags=["memory"], dependencies=guard)
     def ledger(m: Mesh, tenant: str, after: int | None = None, before: int | None = None,
                limit: Annotated[int, Query(ge=1, le=500)] = 50, action: str | None = None, entity: str | None = None,
-               q: str | None = None) -> dict:
+               q: str | None = None, until: str | None = None) -> dict:
         """Decisions newest first, and recent messages for the local model. Page back with `before` (a seq);
         filter with `action` (comma-separated: record, corroborate, replace, modify, coexist, reject, defer),
         `entity`, or `q` (words matched against subject, attribute, source and reason). `counts` gives the
         number of decisions per action in the whole memory."""
         actions = [a.strip() for a in action.split(",") if a.strip()] if action else None
-        return m.ledger(tenant, after, limit, before=before, actions=actions, entity=entity, text=q)
+        return m.ledger(tenant, after, limit, before=before, actions=actions, entity=entity, text=q, until=until)
 
     @app.get("/v1/{tenant}/inbox/{item}", tags=["memory"], dependencies=guard)
     def inbox(m: Mesh, tenant: str, item: str) -> dict:

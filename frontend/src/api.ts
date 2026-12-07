@@ -16,6 +16,8 @@ export type Answer = {
   since: string | null; until: string | null; exact: boolean | null; changed_after: string | null;
   evidence: EvidenceRef[]; copies_and_weak: EvidenceRef[]; strength: string; independent_sources: number;
   derived: boolean; plans: Plan[]; explanation: string;
+  /** For attributes that should be confirmed every so often: last independent confirmation, and stale from when. */
+  confirmed?: string | null; confirm_every?: string; stale?: string | null;
 };
 
 export type Decision = {
@@ -44,6 +46,8 @@ export type Exhibit = {
 export type History = {
   fact: FactRef; description: string; derived: boolean; derived_from: FactRef[]; clock: string | null;
   beliefs: Belief[]; evidence: Exhibit[]; decisions: Decision[];
+  /** The fact's story in a few sentences, written by rules: plain text, and parts (text, values, sources, dates). */
+  story?: { text: string; parts: { t?: string; v?: string; s?: string; d?: string }[] };
 };
 
 export type CatalogFact = {
@@ -52,17 +56,20 @@ export type CatalogFact = {
   pending?: "unverified" | "disputed" | "plan" | "hypothetical";
   value: unknown; shown: string | null; alternatives: unknown[]; since: string | null;
   evidence: number; last_recorded: string | null;
+  /** For attributes that should be confirmed every so often: when this value last was, and from when it is stale. */
+  confirmed?: string | null; confirm_every?: string; stale?: string | null;
 };
 
 export type Catalog = {
-  tenant: string; clock: string | null;
+  /** The moment this catalog describes, as known then (time travel); null for now. */
+  tenant: string; at: string | null; clock: string | null;
   counts: { observations: number; claims: number; decisions: number; subjects: number };
   domain: { pack: string; version: string; description: string; map?: MapSpec };
   sources: { id: string; name: string; kind: string; authority: number }[];
   attributes: { name: string; label: string; entity_type: string | null; description: string; cardinality: string; context: string[];
                 required_context: string[]; derived: boolean; derived_from: string[];
                 ref?: string | null; scope_refs?: Record<string, string>; relation?: string | null;
-                thresholds: { counts: number; first_value: number; change: number } }[];
+                thresholds: { counts: number; first_value: number; change: number }; confirm_every?: string }[];
   subjects: { entity: string; name: string; type: string | null; facts: CatalogFact[] }[];
   questions: { claim: string; observation: string; entity: string; attribute: string; value: unknown;
                source: string; text: string | null; question: string; recorded_at: string;
@@ -83,6 +90,17 @@ export type Asked = {
   result?: { answers?: Answer[]; trails?: Trail[]; note?: string; beliefs?: Belief[];
              subjects?: { entity: string; context: Context; since: string | null }[] };
 };
+/** What changed between two moments, each as known then. */
+export type ChangeKind = "new" | "changed" | "disputed" | "settled" | "ended" | "stale" | "question" | "answered";
+export type FactState = { status: "accepted" | "disputed"; value: unknown; shown: string | null; alternatives: unknown[]; since: string | null };
+export type Change = { kind: ChangeKind; at: string | null; fact: FactRef; name: string; label: string;
+                       before: FactState | null; after: FactState | null; question?: string; confirmed?: string | null };
+export type Changes = { since: string; until: string; counts: Partial<Record<ChangeKind, number>>; changes: Change[] };
+/** The memory's life for the time scrubber. */
+export type TimelinePoint = { at: string; facts: number; disputed: number; evidence: number; changes: number };
+export type Moment = { at: string; action: string; name: string; label: string; fact: FactRef; value: string | null };
+export type Timeline = { start: string | null; end: string; step: string | null; points: TimelinePoint[]; moments: Moment[] };
+
 export type Remembered = { queued: boolean; inbox?: string; decisions?: Decision[]; observation?: string; status?: string; note?: string };
 export type SettleBody = { entity?: string; attribute?: string; context?: Context; member?: string; value?: unknown;
                            claim?: string; note?: string };
@@ -196,7 +214,10 @@ export const api = {
   memories: () => call<{ memories: { tenant: string; domain: string; observations: number }[]; domains: string[] }>("/v1/memories"),
   loadDemo: (m: string, scenario?: string) =>
     call<{ observations: number; checks_failed: string[] }>(`/v1/memories/${m}/demo${scenario ? `?scenario=${scenario}` : ""}`, { method: "POST" }),
-  catalog: (m: string) => call<Catalog>(`/v1/${m}/catalog`),
+  /** What the memory holds now, or at the moment `at` as it was known then. */
+  catalog: (m: string, at?: string | null) => call<Catalog>(`/v1/${m}/catalog${at ? `?${query({ at })}` : ""}`),
+  changes: (m: string, since: string, until?: string | null) => call<Changes>(`/v1/${m}/changes?${query({ since, until })}`),
+  timeline: (m: string) => call<Timeline>(`/v1/${m}/timeline`),
   history: (m: string, f: FactRef) => call<History>(`/v1/${m}/history?${query(factParams(f))}`),
   // knownAt undefined means the latest knowledge (the database keeps microseconds; browsers keep milliseconds).
   why: (m: string, f: FactRef, trueAt: string, knownAt?: string) =>
@@ -209,9 +230,9 @@ export const api = {
   activity: (m: string, days = 30) => call<{ days: ActivityDay[] }>(`/v1/${m}/activity?days=${days}`),
   memoryMap: (m: string) => call<MemoryMap>(`/v1/${m}/map`),
   /** Decisions newest first: page back with `before`, filter by actions, subject or words. */
-  ledger: (m: string, o: { limit?: number; before?: number; actions?: string[]; entity?: string; q?: string } = {}) =>
+  ledger: (m: string, o: { limit?: number; before?: number; actions?: string[]; entity?: string; q?: string; until?: string | null } = {}) =>
     call<LedgerPage>(`/v1/${m}/ledger?${query({ limit: String(o.limit ?? 60), before: o.before !== undefined ? String(o.before) : undefined,
-                                               action: o.actions?.join(","), entity: o.entity, q: o.q })}`),
+                                               action: o.actions?.join(","), entity: o.entity, q: o.q, until: o.until })}`),
   remember: (m: string, body: unknown) =>
     call<Remembered>(`/v1/${m}/remember`, { method: "POST", body: JSON.stringify(body) }).then(mine),
   /** A question in plain words, read into one of the verbs and answered. */

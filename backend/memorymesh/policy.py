@@ -7,12 +7,14 @@ itself is domain-agnostic: switching domain means switching pack, not code.
 
 from __future__ import annotations
 
+import re
+from datetime import timedelta
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class PolicyError(ValueError):
@@ -20,6 +22,16 @@ class PolicyError(ValueError):
 
 
 CURATOR = "You, from the interface: a person who checked and settles a conflict or answers a question"
+_DURATION = re.compile(r"^(\d+)\s*([mhdw])$")
+_UNIT = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}
+
+
+def duration(text: str) -> timedelta:
+    """'90m', '12h', '7d' or '2w' as a timedelta."""
+    m = _DURATION.match(text.strip())
+    if not m:
+        raise PolicyError(f"cannot read {text!r} as a duration; write it like 12h, 7d or 2w")
+    return timedelta(**{_UNIT[m.group(2)]: int(m.group(1))})
 
 
 class SourceKind(BaseModel):
@@ -51,6 +63,20 @@ class AttributeSpec(BaseModel):
     ref: str | None = None
     scope_refs: dict[str, str] = {}
     relation: str | None = None
+    # How often a held value should be confirmed. Past this window without fresh independent support it is shown
+    # as stale ("not confirmed since ..."). Read-time display policy: it never changes a decision.
+    stale_after: str | None = None
+
+    @field_validator("stale_after")
+    @classmethod
+    def _duration(cls, v: str | None) -> str | None:
+        if v is not None:
+            duration(v)
+        return v
+
+    @property
+    def stale_window(self) -> timedelta | None:
+        return duration(self.stale_after) if self.stale_after else None
 
     @model_validator(mode="after")
     def _check(self) -> AttributeSpec:

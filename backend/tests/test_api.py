@@ -173,7 +173,7 @@ def test_mcp_tools_mirror_the_api(client, dsn):
 
     async def scenario():
         tools = {t.name for t in await server.list_tools()}
-        assert tools == {"catalog", "remember", "recall", "why", "history", "which", "ask"}
+        assert tools == {"catalog", "remember", "recall", "why", "history", "which", "ask", "changes"}
         asked = await call("ask", {"question": "Which prod servers run an end-of-life Python?"})
         assert asked["verb"] == "which" and len(asked["result"]["subjects"]) == 2
         eol = await call("which", {"attribute": "runtime.python_eol", "value": True, "context": {"env": "prod"}})
@@ -393,4 +393,80 @@ def test_export_import_rebuilds_the_same_memory_and_delete_removes_it(client):
     assert gone.status_code == 200 and gone.json()["deleted"] == copy
     assert client.get(f"/v1/{copy}/catalog").json()["error"]["code"] == "unknown_tenant"
     assert client.delete(f"/v1/memories/{copy}").status_code == 404
+
+
+# ------------------------------------------------------- 0.8: freshness, time travel, changes, timeline
+FRESH = "api-fresh"
+
+
+@pytest.fixture(scope="module")
+def fresh(client):
+    """A probe reports web-01's Python on 1 November; the pack wants it confirmed every 3 days."""
+    client.post("/v1/memories", json={"tenant": FRESH, "domain": "fleet-ops", "replace": True,
+                                      "sources": {"probe": {"kind": "runtime_probe", "name": "Probe"},
+                                                  "other": {"kind": "runtime_probe", "name": "Second probe"}}})
+
+    def remember(at, value, source="probe", entity="web-01"):
+        r = client.post(f"/v1/{FRESH}/remember", json={
+            "source": source, "recorded_at": at, "facts": [{"entity": entity, "attribute": "runtime.default_python",
+                                                             "value": value, "context": {"env": "prod"}, "since": at}]})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    remember("2026-11-01T10:00:00Z", "3.12")
+    return remember
+
+
+def _fact(catalog, entity="web-01"):
+    (subject,) = [s for s in catalog["subjects"] if s["entity"] == entity]
+    (f,) = [f for f in subject["facts"] if f["attribute"] == "runtime.default_python"]
+    return f
+
+
+def test_a_fact_goes_stale_when_nothing_confirms_it_in_time(client, fresh):
+    day2 = _fact(client.get(f"/v1/{FRESH}/catalog", params={"at": "2026-11-02T12:00:00Z"}).json())
+    assert (day2["confirmed"][:16], day2["confirm_every"], day2["stale"]) == ("2026-11-01T10:00", "3d", None)
+    day6 = _fact(client.get(f"/v1/{FRESH}/catalog", params={"at": "2026-11-06T12:00:00Z"}).json())
+    assert day6["stale"][:16] == "2026-11-04T10:00" and day6["value"] == "3.12"  # stale, still the answer
+    answer = client.get(f"/v1/{FRESH}/recall", params={"entity": "web-01", "attribute": "runtime.default_python",
+                                                        "context": PROD, "true_at": "2026-11-06T12:00:00Z"}).json()
+    assert answer["answers"][0]["stale"][:10] == "2026-11-04"
+    asked = client.get(f"/v1/{FRESH}/ask", params={"q": "What Python did web-01 run in prod on 6 November 12:00?",
+                                                    "model": False}).json()
+    assert "Not confirmed since 1 Nov 2026" in asked["text"]
+    # Before any evidence the memory held nothing; a fresh reading makes it fresh again.
+    empty = client.get(f"/v1/{FRESH}/catalog", params={"at": "2026-10-01T00:00:00Z"}).json()
+    assert empty["subjects"] == [] and empty["counts"]["observations"] == 0
+    fresh("2026-11-05T10:00:00Z", "3.12")
+    again = _fact(client.get(f"/v1/{FRESH}/catalog", params={"at": "2026-11-06T12:00:00Z"}).json())
+    assert again["confirmed"][:10] == "2026-11-05" and again["stale"] is None
+
+
+def test_changes_between_two_moments(client, fresh):
+    fresh("2026-11-10T10:00:00Z", "3.13")
+    fresh("2026-11-12T10:00:00Z", "3.13", entity="web-02")
+    fresh("2026-11-12T10:00:00Z", "3.11", source="other", entity="web-02")  # equal weight, same time: a dispute
+    r = client.get(f"/v1/{FRESH}/changes", params={"since": "2026-11-09T00:00:00Z", "until": "2026-11-13T00:00:00Z"}).json()
+    kinds = {(c["kind"], c["fact"]["entity"]) for c in r["changes"]}
+    assert ("changed", "web-01") in kinds and ("disputed", "web-02") in kinds
+    (changed,) = [c for c in r["changes"] if c["kind"] == "changed"]
+    assert (changed["before"]["shown"], changed["after"]["shown"]) == ("3.12", "3.13")
+    assert r["counts"]["changed"] == 1
+    first = client.get(f"/v1/{FRESH}/changes", params={"since": "2026-10-31T00:00:00Z", "until": "2026-11-02T00:00:00Z"}).json()
+    # the reading, and the conclusion derived from it
+    assert {(c["kind"], c["fact"]["entity"], c["fact"]["attribute"]) for c in first["changes"]} == \
+        {("new", "web-01", "runtime.default_python"), ("new", "web-01", "runtime.python_eol")}
+    assert client.get(f"/v1/{FRESH}/changes").status_code == 422  # since is required
+
+
+def test_timeline_has_points_and_moments(client, fresh):
+    t = client.get(f"/v1/{FRESH}/timeline").json()
+    assert t["start"][:10] == "2026-11-01" and t["points"] and t["points"][-1]["at"] >= t["points"][0]["at"]
+    assert all({"facts", "disputed", "evidence", "changes"} <= set(p) for p in t["points"])
+    assert any(m["label"] == "Default Python" for m in t["moments"])
+
+
+def test_ledger_until_a_moment(client, fresh):
+    rows = client.get(f"/v1/{FRESH}/ledger", params={"until": "2026-11-02T00:00:00Z", "limit": 50}).json()["decisions"]
+    assert rows and all(d["at"] <= "2026-11-02T00:00:00Z" for d in rows)
 

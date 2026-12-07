@@ -7,10 +7,11 @@
 import {
   ArrowRight,
   ArrowRightLeft, Check, ChevronRight, CircleHelp, Code2, CornerDownRight, Hourglass, Layers, ListTree, Network,
-  Pause, PencilLine, Play, Plus, RotateCcw, Scale, Search, X,
+  Clock3, Pause, PencilLine, Play, Plus, RotateCcw, Scale, Search, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, contextParam, type Answer, type Catalog, type CatalogFact, type Decision, type Exhibit, type FactRef, type History } from "../api";
+import { every, FreshnessRing } from "../components/Freshness";
 import { beliefAt, TimeChart, toneOf } from "../components/TimeChart";
 import {
   ACTION, attr, ctx, dayOf, dayStart, factId, iso, ms, num, sameFact, short, STATUS, summary, timeOf, typeLabel, typeRank, value, when,
@@ -130,7 +131,9 @@ function Navigator({ catalog, selected, initial, attention, onSelect }: {
         {f.derived && <CornerDownRight size={13} className="fact-derived" />}
         <span className="truncate" title={label}>{label}</span>
         {Object.keys(f.context).length > 0 && <span className="fact-ctx truncate">{ctx(f.context)}</span>}
-        <span className={`value${f.status === "disputed" ? " bad" : f.status === "unknown" ? " none" : ""}${f.derived && f.value === true ? " warn" : ""}`}>{shown}</span>
+        <span className={`value${f.status === "disputed" ? " bad" : f.status === "unknown" ? " none" : ""}${f.derived && f.value === true ? " warn" : ""}`}>
+          {f.stale && <Clock3 size={12} className="stale-mark" aria-label="Stale" />}{shown}
+        </span>
       </button>
     );
   };
@@ -202,9 +205,22 @@ function Navigator({ catalog, selected, initial, attention, onSelect }: {
   );
 }
 
+/* ----------------------------------------------------------------- story */
+// The fact in a few sentences, written by rules from its history: values as chips, sources and dates set off.
+function Story({ parts }: { parts: NonNullable<History["story"]>["parts"] }) {
+  return (
+    <p className="fact-story">
+      {parts.map((p, i) => p.v !== undefined ? <span key={i} className="story-val">{p.v}</span>
+        : p.s !== undefined ? <b key={i} className="story-src">{p.s}</b>
+        : p.d !== undefined ? <span key={i} className="story-date">{p.d}</span>
+        : <span key={i}>{p.t}</span>)}
+    </p>
+  );
+}
+
 /* ---------------------------------------------------------------- detail */
 function FactDetail({ fact }: { fact: FactRef }) {
-  const { route, setTimes, version, catalog, setRemember, openGraph, setSettle } = useMesh();
+  const { route, setTimes, version, catalog, setRemember, openGraph, setSettle, asOf } = useMesh();
   const memory = route.memory!;
   const toast = useToast();
   const [history, setHistory] = useState<History | null>(null);
@@ -222,7 +238,8 @@ function FactDetail({ fact }: { fact: FactRef }) {
     return () => { live = false; };
   }, [memory, fact, version]);
 
-  const latest = ms(history?.clock ?? catalog?.clock ?? null) || Date.now();
+  // time travel: both clocks start at the moment shown (never past the memory's latest evidence)
+  const latest = Math.min(ms(history?.clock ?? catalog?.clock ?? null) || Date.now(), asOf ?? Infinity);
   const t = route.t ?? latest;
   const k = route.k !== null ? Math.min(route.k, latest) : latest;
   const atLatest = k >= latest;
@@ -302,6 +319,7 @@ function FactDetail({ fact }: { fact: FactRef }) {
               )}
             </div>
           </div>
+          {history.story && history.story.text && <Story key={factId(fact)} parts={history.story.parts} />}
           <div className="reading">
             <div className={`hero num${status === "disputed" ? " dispute" : status === "unknown" ? " unknown" : ""}`}>{hero}</div>
             <div className="stack" style={{ gap: 6 }}>
@@ -310,6 +328,11 @@ function FactDetail({ fact }: { fact: FactRef }) {
                 {status === "disputed" && <Badge tone="bad">Disputed</Badge>}
                 {status === "unknown" && <Badge tone={pending === "unverified" ? "warn" : "mute"}>{pending ? `${pending.charAt(0).toUpperCase()}${pending.slice(1)}` : "No answer"}</Badge>}
                 {history.derived && <Badge tone="outline">By a rule</Badge>}
+                {status === "accepted" && answer?.stale && (
+                  <Tip content={`Not confirmed since ${short(answer.confirmed ?? answer.stale)}; expected ${every(answer.confirm_every ?? "").words}`}>
+                    <span><Badge tone="warn">Stale</Badge></span>
+                  </Tip>
+                )}
                 {status === "accepted" && answer?.strength && <span className="muted small">{strengthLabel(answer.strength, answer.independent_sources)}</span>}
                 {status === "disputed" && answer && <span className="muted small">{disagreeing(answer)} sources disagree</span>}
               </div>
@@ -411,6 +434,13 @@ function Properties({ fact, history, answer, catalog, compact }: { fact: FactRef
     ["Sources", <>{num(sources.size)}{answer?.independent_sources ? <span className="faint"> · {answer.independent_sources} independent</span> : null}</>],
     ["Decisions", <>{num(history.decisions.length)}<span className="faint"> · {num(changes.length)} changed it</span></>],
     ["Last change", last ? <Tip content={when(last.at)}><span>{short(last.at)} · {last.source ?? ""}</span></Tip> : "—"],
+    ...(answer?.confirm_every ? [["Confirmed", (
+      <span className="fresh-row">
+        <FreshnessRing confirmed={answer.confirmed} window={answer.confirm_every} at={Date.parse(answer.true_at)} />
+        <span className="nowrap">{answer.confirmed ? new Date(answer.confirmed).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "not yet"}</span>
+        <span className="faint nowrap">· {every(answer.confirm_every).words}</span>
+      </span>
+    )] as [string, ReactNode]] : []),
   ];
   if (compact) {
     return (

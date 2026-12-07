@@ -18,7 +18,8 @@ const FILTERS: { id: string; label: string; actions: string[] | null }[] = [
 ];
 
 export function ActivityPage() {
-  const { route, version, inbox, catalog } = useMesh();
+  const { route, version, inbox, catalog, asOf } = useMesh();
+  const until = asOf !== null ? new Date(asOf).toISOString() : undefined; // time travel: what was decided by then
   const memory = route.memory!;
   const [filter, setFilter] = useState("all");
   const [q, setQ] = useState("");
@@ -40,7 +41,7 @@ export function ActivityPage() {
   useEffect(() => {
     let live = true;
     setBusy(true);
-    api.ledger(memory, { limit: PAGE, actions, q: query || undefined }).then((r) => {
+    api.ledger(memory, { limit: PAGE, actions, q: query || undefined, until }).then((r) => {
       if (!live) return;
       setRows(r.decisions);
       setCounts(r.counts);
@@ -48,12 +49,12 @@ export function ActivityPage() {
       setBusy(false);
     }).catch(() => live && setBusy(false));
     return () => { live = false; };
-  }, [memory, filter, query, version]);
+  }, [memory, filter, query, version, until]);
 
   const more = () => {
     if (!rows?.length || done || busy) return;
     setBusy(true);
-    api.ledger(memory, { limit: PAGE, before: rows[rows.length - 1].seq, actions, q: query || undefined }).then((r) => {
+    api.ledger(memory, { limit: PAGE, before: rows[rows.length - 1].seq, actions, q: query || undefined, until }).then((r) => {
       setRows((all) => [...(all ?? []), ...r.decisions.filter((d) => !all?.some((x) => x.seq === d.seq))]);
       setDone(r.decisions.length < PAGE);
       setBusy(false);

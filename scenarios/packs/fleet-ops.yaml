@@ -16,6 +16,7 @@ source_kinds:
 
 attributes:
   runtime.default_python:
+    stale_after: 3d  # confirm at least this often
     label: Default Python
     description: Default Python interpreter of a server environment
     entity_type: server
@@ -27,6 +28,7 @@ attributes:
     conflict_window_seconds: 300
 
   runtime.installed_python:
+    stale_after: 7d  # confirm at least this often
     label: Installed Python
     description: Python versions installed on a server (several can coexist)
     entity_type: server
