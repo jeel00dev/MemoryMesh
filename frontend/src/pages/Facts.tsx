@@ -7,7 +7,7 @@
 import {
   ArrowRight,
   ArrowRightLeft, Check, ChevronRight, CircleHelp, Code2, CornerDownRight, Hourglass, Layers, ListTree, Network,
-  Clock3, Pause, PencilLine, Play, Plus, RotateCcw, Scale, Search, X,
+  Clock3, Pause, PencilLine, Play, Plus, RotateCcw, Scale, Search, Undo2, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, contextParam, type Answer, type Catalog, type CatalogFact, type Decision, type Exhibit, type FactRef, type History } from "../api";
@@ -437,8 +437,10 @@ function Properties({ fact, history, answer, catalog, compact }: { fact: FactRef
     ...(answer?.confirm_every ? [["Confirmed", (
       <span className="fresh-row">
         <FreshnessRing confirmed={answer.confirmed} window={answer.confirm_every} at={Date.parse(answer.true_at)} />
-        <span className="nowrap">{answer.confirmed ? new Date(answer.confirmed).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "not yet"}</span>
-        <span className="faint nowrap">· {every(answer.confirm_every).words}</span>
+        <span className="fresh-text">
+          <span>{answer.confirmed ? new Date(answer.confirmed).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "not yet"}</span>
+          <span className="faint">{every(answer.confirm_every).words}</span>
+        </span>
       </span>
     )] as [string, ReactNode]] : []),
   ];
@@ -559,7 +561,14 @@ function headline(s: Step, many: boolean): ReactNode {
 
 function StepItem({ step, later, many }: { step: Step; later: boolean; many: boolean }) {
   const [open, setOpen] = useState(false);
+  const { route, bump } = useMesh();
+  const toast = useToast();
   const { d, e } = step;
+  // your own evidence can be withdrawn: the engine retracts it, and what it settled is open again
+  const yours = d.source_kind === "curator" && !!e && e.observation === d.observation && !["retracted", "superseded"].includes(e.status);
+  const withdraw = () => api.remember(route.memory!, { source: "you", retracts: d.observation, text: "Withdrawn in the interface." })
+    .then(() => { toast.dismiss(d.observation); toast({ tone: "info", title: "Withdrawn", text: "Your check no longer counts; the history keeps it" }); bump(); })
+    .catch((err: Error) => toast({ tone: "bad", title: "Could not withdraw", text: err.message }));
   const a = ACTION[d.action] ?? { label: d.action, tone: "mute" as Tone };
   const Icon = d.rule === "D-DEFER-SCOPE" ? CircleHelp : ACTION_ICON[d.action] ?? Check;
   const quote = e?.text ?? d.text;
@@ -578,12 +587,14 @@ function StepItem({ step, later, many }: { step: Step; later: boolean; many: boo
           {e && kindLabel(e.source_kind) !== (d.source ?? e.source_name) && <span className="faint">· {kindLabel(e.source_kind)}</span>}
           {e && <span className="faint">· weight {e.authority}</span>}
           {e && STATUS[e.status] && <span className={`hx-status ${STATUS[e.status].tone}`}>{STATUS[e.status].label}</span>}
+          {yours && <button className="link-btn hx-withdraw" onClick={withdraw}><Undo2 size={12} /> Withdraw</button>}
         </div>
         {e?.true_from && (e.true_to || ms(e.recorded_at) - ms(e.true_from) > 86400000) && (
           <div className="hx-window">
             {e.true_to ? <>true {when(e.true_from)} → {when(e.true_to)}</> : <>true from {when(e.true_from)}</>}
-            {ms(e.recorded_at) - ms(e.true_from) > 86400000 && (
-              <span className="hx-late">arrived {Math.round((ms(e.recorded_at) - ms(e.true_from)) / 86400000)} day{Math.round((ms(e.recorded_at) - ms(e.true_from)) / 86400000) === 1 ? "" : "s"} later: the past was revised</span>
+            {ms(e.recorded_at) - ms(e.true_from) > 86400000 && (e.source_kind === "curator"
+              ? <span className="faint"> · dated back to when the conflict began</span>
+              : <span className="hx-late">arrived {Math.round((ms(e.recorded_at) - ms(e.true_from)) / 86400000)} day{Math.round((ms(e.recorded_at) - ms(e.true_from)) / 86400000) === 1 ? "" : "s"} later: the past was revised</span>
             )}
           </div>
         )}

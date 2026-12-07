@@ -78,8 +78,9 @@ type Mesh = {
   setTheme: (t: Theme) => void;
   remember: boolean;
   setRemember: (open: boolean) => void;
-  palette: boolean;
-  setPalette: (open: boolean) => void;
+  /** Open, and how: "keys" when a shortcut opened it, so it appears at once (keyboard actions are not animated). */
+  palette: boolean | "keys";
+  setPalette: (open: boolean | "keys") => void;
   /** What the settle dialog is open for: a fact to decide, or an open question to answer. */
   settle: SettleTarget | null;
   setSettle: (target: SettleTarget | null) => void;
@@ -128,7 +129,7 @@ export function MeshProvider({ children }: { children: ReactNode }) {
   const [inbox, setInbox] = useState<Message[]>([]);
   const [theme, setTheme] = useThemeState();
   const [remember, setRemember] = useState(false);
-  const [palette, setPalette] = useState(false);
+  const [palette, setPalette] = useState<boolean | "keys">(false);
   const [settle, setSettle] = useState<SettleTarget | null>(null);
   const bump = useRef<number | undefined>(undefined);
   const memory = route.memory;

@@ -99,11 +99,15 @@ function SettleFact({ target }: { target: Extract<SettleTarget, { kind: "fact" }
     setBusy(true);
     setError(null);
     try {
-      await api.settle(memory, { entity: fact.entity, attribute: fact.attribute, context: fact.context, member: fact.member,
-                                 value: pick.value, note: note.trim() || undefined });
-      toast({ tone: "ok", title: `${recheck ? "Confirmed" : "Settled"} · ${target.title}`,
+      const done = await api.settle(memory, { entity: fact.entity, attribute: fact.attribute, context: fact.context, member: fact.member,
+                                              value: pick.value, note: note.trim() || undefined });
+      // Undo withdraws your evidence (the engine's retraction rule): the conflict comes back exactly as it was.
+      const undo = () => api.remember(memory, { source: "you", retracts: done.observation, text: "Withdrawn in the interface." })
+        .then(() => { toast({ tone: "info", title: "Withdrawn", text: "Back to how it was before your check" }); bump(); })
+        .catch((e: Error) => toast({ tone: "bad", title: "Could not withdraw", text: e.message }));
+      toast({ tone: "ok", title: `${recheck ? "Confirmed" : "Settled"} · ${target.title}`, undo: 8000, tag: done.observation,
               text: recheck ? `${pick.label}, checked by you just now` : `${pick.label}, saved as evidence from you`,
-              action: { label: "Open fact", run: () => openFact(fact) } });
+              action: done.observation ? { label: "Undo", run: undo } : { label: "Open fact", run: () => openFact(fact) } });
       setSettle(null);
       bump();
     } catch (err) {

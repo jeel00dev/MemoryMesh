@@ -445,6 +445,11 @@ class MeshService:
                 "result": result, "text": self._say(pack, vocab, found, result)}
 
     def _run(self, tenant: str, u: Understood) -> dict[str, Any]:
+        if u.verb == "rank":  # every context the question left open, settled values first in order
+            answers = self.recall(tenant, u.entity, u.attribute, u.context, u.true_at, u.known_at)["answers"]
+            held = sorted((a for a in answers if a["status"] == "accepted" and isinstance(a["value"], (int, float))),
+                          key=lambda a: a["value"], reverse=u.order == "desc")
+            return {"answers": held + [a for a in answers if a not in held], "order": u.order, "word": u.word}
         if u.verb == "which":
             return self.which(tenant, u.attribute, u.value, u.context or None, u.true_at, u.known_at)
         if u.verb == "history":
@@ -466,6 +471,7 @@ class MeshService:
                 "name": vocab.subjects.get(u.entity, (None, u.entity))[1] if u.entity else None,
                 "attribute": u.attribute, "label": spec.label or u.attribute, "context": u.context,
                 **({"member": u.member} if u.member else {}), **({"value": u.value} if u.verb == "which" else {}),
+                **({"order": u.order, "word": u.word} if u.verb == "rank" else {}),
                 "true_at": u.true_at, "known_at": u.known_at}
 
     def _say(self, pack: DomainPack, vocab: Vocabulary, u: Understood, result: dict[str, Any]) -> str:
@@ -480,6 +486,20 @@ class MeshService:
             names = ", ".join(vocab.subjects.get(s["entity"], (None, s["entity"]))[1] for s in subjects[:6])
             return (f"{len(subjects)} subject{'' if len(subjects) == 1 else 's'} with {label}{shown}{ctx}{at}"
                     + (f": {names}{' …' if len(subjects) > 6 else '.'}" if subjects else "."))
+        if u.verb == "rank":
+            answers = result["answers"]
+            held = [a for a in answers if a["status"] == "accepted"]
+            free = lambda a: ", ".join(v for k, v in a["fact"]["context"].items() if k not in u.context) or name  # noqa: E731
+            if not held:
+                return f"No settled {label.lower()} to compare{at}."
+            fixed = f" ({', '.join(u.context.values())})" if u.context else ""
+            text = f"{(u.word or 'top').capitalize()}{fixed}: {free(held[0])}, {held[0]['shown']}."
+            if len(held) > 1:
+                text += " Then " + ", ".join(f"{free(a)} {a['shown']}" for a in held[1:3]) + "."
+            disputed = [a for a in answers if a["status"] == "disputed"]
+            if disputed:
+                text += f" {', '.join(free(a) for a in disputed[:2])} {'is' if len(disputed) == 1 else 'are'} disputed."
+            return text
         if u.verb == "history":
             current = sorted((b for b in result["beliefs"] if b["known_to"] is None and b["status"] == "accepted"),
                              key=lambda b: b["from"])
@@ -555,7 +575,8 @@ class MeshService:
                     present=bool(chosen) if many else True, quote=request.note or None)
         what = f"{label}{' ' + key.member if many else ''}"
         text = f"Checked and settled in the interface: {what} is {shown}." + (f" {request.note}" if request.note else "")
-        result = self.remember(tenant, EvidenceIn(source=source, facts=[fact], text=text))
+        # Reported now, when you checked: the same check made again after an undo is new evidence, not a repeat.
+        result = self.remember(tenant, EvidenceIn(source=source, facts=[fact], text=text, reported_at=datetime.now(UTC)))
         return {**result, "settled": {"fact": fact_view(key), "value": chosen, "since": since}}
 
     def _answer_question(self, tenant: str, pack: DomainPack, request: SettleIn) -> dict[str, Any]:

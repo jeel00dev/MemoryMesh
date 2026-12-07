@@ -1270,14 +1270,15 @@ button.chip:hover { border-color: var(--line-strong); }
 .fresh-ring .arc { fill: none; stroke: var(--text-3); stroke-width: 2; stroke-linecap: round; transition: stroke-dasharray var(--t-smooth) var(--spring-smooth); }
 .fresh-ring.due .arc { stroke: color-mix(in srgb, var(--warn) 70%, var(--text-3)); }
 .fresh-ring.stale .arc { stroke: var(--warn); }
-.fresh-row { display: inline-flex; align-items: center; gap: 7px; }
+.fresh-row { display: inline-flex; align-items: flex-start; gap: 8px; }
+.fresh-row .fresh-ring { flex: none; margin-top: 4px; }
+.fresh-text { display: flex; flex-direction: column; line-height: 1.4; }
 .stale-mark { margin-right: 5px; color: var(--warn); vertical-align: -1px; }
 button.chg-chip { cursor: pointer; transition: background var(--fast), border-color var(--fast), color var(--fast); }
 button.chg-chip:hover { color: var(--text); }
 button.chg-chip.on { border-color: var(--line-strong); background: var(--control-light), var(--raised); color: var(--text);
                      box-shadow: var(--glass-specular), 0 2px 8px -4px rgba(0, 0, 0, 0.4); }
 .nowrap { white-space: nowrap; }
-.fresh-row { flex-wrap: wrap; row-gap: 2px; }
 
 /* the story of a fact: a calm paragraph under the title, values as chips */
 .fact-story {
@@ -1291,4 +1292,41 @@ button.chg-chip.on { border-color: var(--line-strong); background: var(--control
 .story-src { color: var(--text); font-weight: 560; }
 .story-date { color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .fact-story { animation: none; } }
+
+/* undo: the toast shows its undo window as a line running down; pointing at it pauses the clock */
+.toast.has-undo { position: relative; overflow: hidden; }
+.toast-time {
+  position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent-text); opacity: 0.7;
+  transform-origin: left; animation: toast-time linear forwards;
+}
+.toast.has-undo:hover .toast-time { animation-play-state: paused; }
+@keyframes toast-time { to { transform: scaleX(0); } }
+.hx-withdraw { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; font-size: 12px; }
+
+/* ask: a ranking as bars (the leader in the accent), follow-up questions as chips */
+.ask-rank { display: grid; grid-template-columns: minmax(80px, 160px) minmax(0, 1fr) auto; gap: 2px 12px; margin: 0 -8px; }
+.ask-rank-row {
+  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; min-height: 34px;
+  padding: 0 10px; border: 0; border-radius: 9px; background: none; color: var(--text); font-size: 13px; text-align: left; cursor: pointer;
+  transition: background var(--fast);
+}
+.ask-rank-row:hover, .ask-rank-row:focus-visible { background: var(--hover); outline: none; }
+.ask-rank-name { font-weight: 550; }
+.ask-rank-track { position: relative; height: 8px; border-radius: 4px; background: var(--inset-bg); overflow: hidden; }
+.ask-rank-fill {
+  position: absolute; inset: 0 auto 0 0; width: var(--w); border-radius: 4px; background: var(--gray-2);
+  animation: ask-rank-grow var(--t-smooth) var(--spring-smooth) backwards; animation-delay: calc(var(--i, 0) * 40ms);
+  transform-origin: left;
+}
+.ask-rank-row.lead .ask-rank-fill { background: var(--accent-text); }
+.ask-rank-value { min-width: 64px; text-align: right; font-weight: 650; }
+.ask-rank-value.bad { color: var(--bad); font-weight: 600; font-size: 12px; }
+@keyframes ask-rank-grow { from { transform: scaleX(0); } }
+.ask-next { display: flex; flex-wrap: wrap; gap: 6px; }
+.ask-next .chip { height: 28px; padding: 0 12px; color: var(--text-2); font-weight: 550; cursor: pointer; }
+.ask-next .chip:hover { color: var(--text); border-color: var(--line-strong); }
+.ask-loading .link-btn { margin-left: auto; }
+@media (prefers-reduced-motion: reduce) { .ask-rank-fill { animation: none; } }
+/* opened from the keyboard: there at once */
+.dialog.instant, .overlay.instant { animation: none; }
 

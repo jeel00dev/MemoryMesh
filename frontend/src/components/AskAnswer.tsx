@@ -1,6 +1,7 @@
 // The answer to a question asked in plain words, inside the command palette: the value first, then how the question
 // was read, so a wrong reading is easy to spot. Every row opens its fact.
 import { ArrowRight, ChevronRight, Cpu, Sparkles } from "lucide-react";
+import type { CSSProperties } from "react";
 import type { Answer, Asked, FactRef } from "../api";
 import { ACTION, attr, ctx, firstSentence, nameOf, stated, value } from "../lib/format";
 import { Badge } from "../ui/kit";
@@ -30,7 +31,25 @@ const sourcesOf = (a: Answer) => {
 };
 const shownOf = (a: Answer) => (a.fact.member ? stated(a.value, a.fact.member) : a.shown ?? value(a.value));
 
-export function AskAnswer({ asked, onOpen }: { asked: Asked; onOpen: (f: FactRef) => void }) {
+/** Questions worth asking next, in the same words the reader understands. */
+export function followUps(asked: Asked): string[] {
+  const u = asked.understood;
+  if (!u || !u.entity) return [];
+  const where = Object.values(u.context).join(" ");
+  const subject = `${u.name}${u.member ? ` ${u.member}` : ""}`;
+  const label = u.label.toLowerCase();
+  if (u.verb === "rank") return [`Which ${Object.keys(asked.result?.answers?.[0]?.fact.context ?? {}).find((k) => !(k in u.context)) ?? "one"} is ${u.order === "desc" ? "slowest" : "fastest"}${where ? ` for ${where}` : ""}?`];
+  const out = [];
+  const first = answersOf(asked)[0];
+  const now = u.verb === "history" ? (asked.result?.beliefs ?? []).find((b) => b.known_to === null && b.to === null) : undefined;
+  const state = now ? (now.status === "disputed" ? "disputed" : u.member ? null : now.shown ?? value(now.value))
+    : first?.status === "disputed" ? "disputed" : first?.status === "accepted" ? (first.fact.member ? null : first.shown ?? value(first.value)) : null;
+  if (u.verb !== "why" && state) out.push(`Why is the ${label} of ${subject}${where ? ` in ${where}` : ""} ${state}?`);
+  if (u.verb !== "history") out.push(`When did the ${label} of ${subject}${where ? ` in ${where}` : ""} change?`);
+  return out;
+}
+
+export function AskAnswer({ asked, onOpen, onAsk }: { asked: Asked; onOpen: (f: FactRef) => void; onAsk?: (q: string) => void }) {
   const u = asked.understood;
   if (!u) {
     return (
@@ -68,7 +87,36 @@ export function AskAnswer({ asked, onOpen }: { asked: Asked; onOpen: (f: FactRef
   );
 
   let body;
-  if (u.verb === "which") {
+  if (u.verb === "rank") {
+    const held = answers.filter((a) => a.status === "accepted" && typeof a.value === "number");
+    const top = Math.max(1, ...held.map((a) => a.value as number));
+    // what the ranking runs over: the context the question left open (the backend, when the model was named)
+    const free = (a: Answer) => Object.entries(a.fact.context).filter(([k]) => !(k in u.context)).map(([, v]) => nameOf(v)).join(" · ") || nameOf(a.fact.entity);
+    const lead = held[0];
+    body = (
+      <>
+        {lead ? (
+          <div className="ask-lead">
+            <span className="ask-value sm">{free(lead)}</span>
+            <span className="ask-text">{u.word ? `${u.word}, ` : ""}{shownOf(lead)} {u.label.toLowerCase()}</span>
+          </div>
+        ) : <div className="ask-value muted">Nothing settled to compare</div>}
+        <div className="ask-subject">{nameOf(u.entity ?? "")} · {u.label}{Object.keys(u.context).length ? ` · ${ctx(u.context)}` : ""}</div>
+        <div className="ask-rank" role="list">
+          {answers.slice(0, 8).map((a, i) => (
+            <button key={ctx(a.fact.context)} role="listitem" className={`ask-rank-row${a === lead ? " lead" : ""}`} onClick={() => onOpen(a.fact)}
+                    style={{ "--w": a.status === "accepted" ? `${((a.value as number) / top) * 100}%` : "0%", "--i": i } as CSSProperties}>
+              <span className="ask-rank-name truncate">{free(a)}</span>
+              <span className="ask-rank-track"><span className="ask-rank-fill" /></span>
+              <span className={`ask-rank-value num${a.status === "disputed" ? " bad" : ""}`}>
+                {a.status === "accepted" ? shownOf(a) : a.status === "disputed" ? a.alternatives.map((x) => value(x.value)).join(" vs ") : "no answer"}
+              </span>
+            </button>
+          ))}
+        </div>
+      </>
+    );
+  } else if (u.verb === "which") {
     const subjects = asked.result?.subjects ?? [];
     body = (
       <>
@@ -163,6 +211,11 @@ export function AskAnswer({ asked, onOpen }: { asked: Asked; onOpen: (f: FactRef
               <span className="faint">{d.source} · {day(d.at)}</span>
             </div>
           ))}
+        </div>
+      )}
+      {onAsk && followUps(asked).length > 0 && (
+        <div className="ask-next">
+          {followUps(asked).map((q) => <button key={q} className="chip" onClick={() => onAsk(q)}>{q}</button>)}
         </div>
       )}
       {reading}

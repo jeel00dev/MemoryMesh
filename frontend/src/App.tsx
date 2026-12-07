@@ -32,9 +32,9 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette(true); return; }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette("keys"); return; }
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "/") { e.preventDefault(); setPalette(true); }
+      if (e.key === "/") { e.preventDefault(); setPalette("keys"); }
       if (e.key.toLowerCase() === "n") { e.preventDefault(); setRemember(true); }
     };
     window.addEventListener("keydown", onKey);

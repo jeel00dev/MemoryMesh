@@ -470,3 +470,42 @@ def test_ledger_until_a_moment(client, fresh):
     rows = client.get(f"/v1/{FRESH}/ledger", params={"until": "2026-11-02T00:00:00Z", "limit": 50}).json()["decisions"]
     assert rows and all(d["at"] <= "2026-11-02T00:00:00Z" for d in rows)
 
+
+def test_ask_ranks_a_numeric_fact_over_the_context_left_open(client):
+    name = "api-rank"
+    client.post("/v1/memories", json={"tenant": name, "domain": "oss", "replace": True,
+                                      "sources": {"bench": {"kind": "benchmark", "name": "llama-bench runs"}}})
+    for backend, tps in (("cpu", 20.1), ("cuda", 138.6), ("metal", 85.6)):
+        r = client.post(f"/v1/{name}/remember", json={"source": "bench", "facts": [
+            {"entity": "llama.cpp", "attribute": "bench.tokens_per_s", "value": tps,
+             "context": {"backend": backend, "model": "Qwen3-30B-A3B Q8_0"}}]})
+        assert r.status_code == 200, r.text
+    fast = client.get(f"/v1/{name}/ask", params={"q": "Which backend is fastest for Qwen3-30B?", "model": False}).json()
+    assert fast["verb"] == "rank" and fast["understood"]["context"] == {"model": "Qwen3-30B-A3B Q8_0"}
+    assert [a["fact"]["context"]["backend"] for a in fast["result"]["answers"]] == ["cuda", "metal", "cpu"]
+    assert fast["text"].startswith("Fastest (Qwen3-30B-A3B Q8_0): cuda, 138.6.")
+    slow = client.get(f"/v1/{name}/ask", params={"q": "Which backend is slowest for Qwen3-30B?", "model": False}).json()
+    assert slow["result"]["answers"][0]["fact"]["context"]["backend"] == "cpu"
+
+
+def test_withdrawing_your_settlement_reopens_the_dispute(client):
+    name = "api-undo"
+    client.post("/v1/memories", json={"tenant": name, "domain": "fleet-ops", "replace": True,
+                                      "sources": {"eu": {"kind": "runtime_probe"}, "us": {"kind": "runtime_probe"}}})
+    for source, value in (("eu", "3.11"), ("us", "3.12")):
+        client.post(f"/v1/{name}/remember", json={"source": source, "facts": [
+            {"entity": "web-01", "attribute": "runtime.default_python", "value": value, "context": {"env": "prod"},
+             "since": "2026-12-01T10:00:00Z"}]})
+    params = {"entity": "web-01", "attribute": "runtime.default_python", "context": PROD}
+    settled = client.post(f"/v1/{name}/settle", json={"entity": "web-01", "attribute": "runtime.default_python",
+                                                        "context": {"env": "prod"}, "value": "3.12"}).json()
+    assert client.get(f"/v1/{name}/recall", params=params).json()["answers"][0]["status"] == "accepted"
+    undo = client.post(f"/v1/{name}/remember", json={"source": "you", "retracts": settled["observation"], "text": "Withdrawn."})
+    assert undo.status_code == 200 and undo.json()["decisions"][0]["rule"] == "D-MODIFY-RETRACTION"
+    assert client.get(f"/v1/{name}/recall", params=params).json()["answers"][0]["status"] == "disputed"
+    # settling the same way again after an undo is a new check, not a repeat of the withdrawn one
+    again = client.post(f"/v1/{name}/settle", json={"entity": "web-01", "attribute": "runtime.default_python",
+                                                      "context": {"env": "prod"}, "value": "3.12"}).json()
+    assert again["observation"] != settled["observation"] and again["decisions"]
+    assert client.get(f"/v1/{name}/recall", params=params).json()["answers"][0]["value"] == "3.12"
+

@@ -18,7 +18,7 @@ from .llm import JsonModel, LLMError
 from .policy import AttributeSpec, DomainPack
 from .timeparse import MONTHS, resolve
 
-Verb = Literal["recall", "why", "history", "which"]
+Verb = Literal["recall", "why", "history", "which", "rank"]
 
 _WORD = re.compile(r"[a-z0-9]+")
 STOP = {
@@ -40,6 +40,9 @@ _KNOWN = re.compile(r"\b(?:think|thought|believed?|knew|know|known|told)\b")
 _WHY = re.compile(r"\bwhy\b|\bhow (?:do|does|did) (?:we|you|it|i) know\b|\bon what (?:basis|evidence)\b|\bevidence\b"
                   r"|\bwho (?:says|said|told)\b")
 _HISTORY = re.compile(r"\bhistory\b|\bchanged?\b|\bchanges\b|\bover time\b|\btimeline\b|\bwhen did\b|\bevolv")
+# "Which backend is fastest?": a ranking over the context the question leaves open, for numeric attributes
+_MOST = re.compile(r"\b(fastest|highest|most|largest|biggest|best|top|quickest|maximum)\b")
+_LEAST = re.compile(r"\b(slowest|lowest|least|smallest|worst|minimum)\b")
 
 
 def words(text: str) -> list[str]:
@@ -83,6 +86,8 @@ class Understood:
     true_at: datetime | None = None
     known_at: datetime | None = None
     via: Literal["words", "model"] = "words"
+    order: Literal["desc", "asc"] | None = None  # rank: highest first, or lowest first
+    word: str | None = None  # rank: the question's own word ("fastest")
 
 
 @dataclass
@@ -164,6 +169,7 @@ def understand(question: str, pack: DomainPack, vocab: Vocabulary, now: datetime
     low = question.lower()
     when, known = read_time(question, now)
     verb: Verb = "why" if _WHY.search(low) else "history" if _HISTORY.search(low) else "recall"
+    superlative = _MOST.search(low) or _LEAST.search(low)
 
     # Subjects named in the question, longest name first ("llama.cpp" before "cpp").
     named: dict[str, tuple[int, int, str]] = {}
@@ -186,6 +192,8 @@ def understand(question: str, pack: DomainPack, vocab: Vocabulary, now: datetime
         asked = asked_all - ({stem(w) for w in named[entity][2].split()} if entity else set())
         for name, spec in pack.attributes.items():
             score = _score(asked, *attribute_words[name])
+            if superlative and spec.value_type == "number":
+                score += 2.5  # "fastest" names no attribute, but only numbers can be ranked
             if score <= 0:
                 continue
             if entity:
@@ -208,10 +216,13 @@ def understand(question: str, pack: DomainPack, vocab: Vocabulary, now: datetime
                 if scored and scored[0][0] > 0 and (len(scored) == 1 or scored[1][0] < scored[0][0]):
                     hits = [scored[0][1]]
             member = hits[0] if hits else None
+        ranked = superlative is not None and spec.value_type == "number" and verb == "recall" and not which
         return Reading(Understood(
-            verb="which" if which else verb, entity=None if which else entity, attribute=attribute,
+            verb="rank" if ranked else "which" if which else verb, entity=None if which else entity, attribute=attribute,
             context=_context(q, pack, attribute, None if which else entity, vocab), member=member, value=value,
-            true_at=when, known_at=when if known else None))
+            true_at=when, known_at=when if known else None,
+            order=("desc" if _MOST.search(low) else "asc") if ranked else None,
+            word=superlative.group(1) if ranked and superlative else None))
 
     if best is not None and best[1] is not None:
         return fact(best[1], best[2])
@@ -222,7 +233,7 @@ def understand(question: str, pack: DomainPack, vocab: Vocabulary, now: datetime
         value: Any = next((v for v in held if contains(q, phrase(v))), None)
         if value is None and held and set(held) <= {"true", "false"}:
             value = "true"
-        if value is not None and verb == "recall":
+        if value is not None and verb == "recall" and not superlative:
             return fact("", attribute, True if value == "true" else value, which=True)
         holders = sorted({k[0] for k in vocab.keys if k[1] == attribute})
         if len(holders) == 1:

@@ -23,18 +23,29 @@ export function CommandPalette() {
 
   useEffect(() => { if (palette) { setQ(""); setActive(0); setAsked(null); setAsking(false); } }, [palette]);
 
-  // Only the latest question may answer: editing the text while one is on its way drops it.
+  // Only the latest question may answer: editing the text while one is on its way drops it. A question the words
+  // cannot read goes to the local model, which takes a while on a CPU: after a moment the palette says so and offers
+  // to cancel.
   const latest = useRef(0);
-  const ask = () => {
-    if (!memory || !q.trim()) return;
+  const abort = useRef<AbortController | null>(null);
+  const [slow, setSlow] = useState(false);
+  const ask = (question = q) => {
+    if (!memory || !question.trim()) return;
     const mine = ++latest.current;
+    abort.current?.abort();
+    const controller = (abort.current = new AbortController());
     setAsking(true);
     setAsked(null);
-    api.ask(memory, q.trim())
+    setSlow(false);
+    const timer = window.setTimeout(() => latest.current === mine && setSlow(true), 1200);
+    api.ask(memory, question.trim(), controller.signal)
       .then((r) => { if (latest.current === mine) setAsked(r); })
-      .catch((e: Error) => { if (latest.current === mine) setAsked({ question: q, text: e.message, understood: null }); })
-      .finally(() => { if (latest.current === mine) setAsking(false); });
+      .catch((e: Error) => { if (latest.current === mine && e.name !== "AbortError") setAsked({ question, text: e.message, understood: null }); })
+      .finally(() => { window.clearTimeout(timer); if (latest.current === mine) { setAsking(false); setSlow(false); } });
   };
+  const cancel = () => { latest.current++; abort.current?.abort(); setAsking(false); setSlow(false); };
+  const askNext = (question: string) => { setQ(question); setActive(0); ask(question); };
+  useEffect(() => { if (!palette) abort.current?.abort(); }, [palette]); // closing stops a question still on its way
   const open = (f: FactRef) => { setPalette(false); openFact(f); };
 
   const items = useMemo<Item[]>(() => {
@@ -70,21 +81,44 @@ export function CommandPalette() {
     return [...pages, ...actions, ...facts, ...lineages];
   }, [catalog, go, openFact, openGraph, setPalette, setRemember, setTheme]);
 
+  // Questions worth asking about this memory, from what it holds: a dispute to explain, a fact with a history, a
+  // fleet-wide question, a ranking when it holds numbers. Shown before anything is typed.
+  const suggestions = useMemo<string[]>(() => {
+    if (!catalog) return [];
+    const out: string[] = [];
+    const facts = catalog.subjects.flatMap((s) => s.facts.map((f) => ({ s, f })));
+    const label = (a: string) => attr(a).toLowerCase();
+    const disputed = facts.find(({ f }) => f.status === "disputed" && !f.member);
+    const changing = facts.filter(({ f }) => f.status === "accepted" && !f.member && !f.derived).sort((a, b) => b.f.evidence - a.f.evidence)[0];
+    const stale = facts.find(({ f }) => f.stale && !f.member && Object.keys(f.context).length === 0) ?? facts.find(({ f }) => f.stale && !f.member);
+    const numeric = catalog.attributes.find((a) => a.context.length > 1 && facts.some(({ f }) => f.attribute === a.name && typeof f.value === "number"));
+    if (changing) out.push(`When did the ${label(changing.f.attribute)} of ${changing.s.name} change?`);
+    if (disputed) out.push(`Why is the ${label(disputed.f.attribute)} of ${disputed.s.name} disputed${Object.keys(disputed.f.context).length ? ` (${ctx(disputed.f.context).replace(" · ", ", ")})` : ""}?`);
+    if (numeric) {
+      const sample = facts.find(({ f }) => f.attribute === numeric.name && typeof f.value === "number")!;
+      out.push(`Which ${numeric.context[0]} is fastest for ${sample.f.context[numeric.context[1]] ?? ""}?`.replace(" for ?", "?"));
+    }
+    if (stale) out.push(`Is the ${label(stale.f.attribute)} of ${stale.s.name} still ${value(stale.f.value)}?`);
+    return out.slice(0, 4);
+  }, [catalog]);
+
   const shown = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = items.filter((i) => words.every((w) => i.text.includes(w) || i.id.toLowerCase().includes(w)));
     if (!words.length) {
-      return hits.filter((i) => i.group !== "Facts" && i.group !== "Lineage graphs").concat(hits.filter((i) => i.group === "Facts").slice(0, 6));
+      const asks: Item[] = suggestions.map((s, i) => ({ id: `s-${i}`, group: "Try asking", label: s, text: s, icon: <Sparkles size={16} />,
+                                                        run: () => askNext(s) }));
+      return [...asks, ...hits.filter((i) => i.group !== "Facts" && i.group !== "Lineage graphs"), ...hits.filter((i) => i.group === "Facts").slice(0, 6)];
     }
     // Anything typed can be asked: first when it reads like a question, after the matches otherwise.
     const asking: Item = { id: "ask", group: "Ask", icon: <Sparkles size={16} />, text: "", hint: "answer",
                            label: <>Ask <span className="muted">“{q.trim()}”</span></>, run: () => {} };
     return QUESTION.test(q.trim()) || hits.length === 0 ? [asking, ...hits.slice(0, 40)] : [...hits.slice(0, 40), asking];
-  }, [items, q]);
+  }, [items, q, suggestions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Typing starts over: the first match is active and an earlier answer goes. Set in the handler, never in an effect,
   // so fast typing (or a held key) cannot chain renders.
-  const type = (text: string) => { latest.current++; setQ(text); setActive(0); setAsked(null); setAsking(false); };
+  const type = (text: string) => { latest.current++; abort.current?.abort(); setQ(text); setActive(0); setAsked(null); setAsking(false); setSlow(false); };
   useEffect(() => {
     list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
@@ -104,10 +138,10 @@ export function CommandPalette() {
 
   let lastGroup = "";
   return (
-    <Dialog.Root open={palette} onOpenChange={setPalette}>
+    <Dialog.Root open={!!palette} onOpenChange={setPalette}>
       <Dialog.Portal>
-        <Dialog.Overlay className="overlay" />
-        <Dialog.Content className="dialog palette" aria-describedby={undefined} onKeyDown={onKey}
+        <Dialog.Overlay className={`overlay${palette === "keys" ? " instant" : ""}`} />
+        <Dialog.Content className={`dialog palette${palette === "keys" ? " instant" : ""}`} aria-describedby={undefined} onKeyDown={onKey}
                         onEscapeKeyDown={(e) => { if (answering) { e.preventDefault(); setAsked(null); setAsking(false); } }}>
           <VisuallyHidden.Root><Dialog.Title>Search</Dialog.Title></VisuallyHidden.Root>
           <div className="palette-input">
@@ -116,8 +150,14 @@ export function CommandPalette() {
                    aria-label="Search" aria-controls="palette-list" aria-activedescendant={shown[active]?.id} role="combobox" aria-expanded="true" />
             <Kbd>Esc</Kbd>
           </div>
-          {asking && <div className="ask-loading" role="status"><span className="ask-pulse" /> Reading your question…</div>}
-          {asked && <AskAnswer asked={asked} onOpen={open} />}
+          {asking && (
+            <div className="ask-loading" role="status">
+              <span className="ask-pulse" />
+              {slow ? <span>Asking the local model. On a CPU this can take a minute.</span> : <span>Reading your question…</span>}
+              {slow && <button className="link-btn" onClick={cancel}>Cancel</button>}
+            </div>
+          )}
+          {asked && <AskAnswer asked={asked} onOpen={open} onAsk={askNext} />}
           <div className="palette-list" id="palette-list" role="listbox" ref={list} hidden={answering}>
             {shown.length === 0 && <div className="empty small">Nothing matches “{q}”.</div>}
             {shown.map((item, index) => {

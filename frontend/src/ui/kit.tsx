@@ -1,6 +1,6 @@
 import { Check, CircleAlert, CircleCheck, Copy, Info, X } from "lucide-react";
 import { Tooltip } from "radix-ui";
-import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { Tone } from "../lib/format";
 
 export const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
@@ -182,17 +182,21 @@ export function Empty({ icon, title, children }: { icon: ReactNode; title: strin
 }
 
 /* ---------------------------------------------------------------- toasts */
-type Toast = { id: number; tone: "ok" | "warn" | "bad" | "info"; title: string; text?: string; action?: { label: string; run: () => void } };
-const ToastContext = createContext<(t: Omit<Toast, "id">) => void>(() => {});
+/** `undo`: the toast stays for its undo window (ms), shows the time left as a line, and pauses while pointed at. */
+type Toast = { id: number; tone: "ok" | "warn" | "bad" | "info"; title: string; text?: string; action?: { label: string; run: () => void };
+               undo?: number; tag?: string };
+/** `toast(...)` shows one; `toast.dismiss(tag)` takes back those with that tag (an undo that no longer applies). */
+type Push = ((t: Omit<Toast, "id">) => void) & { dismiss: (tag: string) => void };
+const ToastContext = createContext<Push>(Object.assign(() => {}, { dismiss: () => {} }));
 export const useToast = () => useContext(ToastContext);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const push = useCallback((t: Omit<Toast, "id">) => {
+  const push = useMemo<Push>(() => Object.assign((t: Omit<Toast, "id">) => {
     const id = Date.now() + Math.random();
     setToasts((all) => [...all.slice(-2), { ...t, id }]);
-    setTimeout(() => setToasts((all) => all.filter((x) => x.id !== id)), 6000);
-  }, []);
+    if (!t.undo) setTimeout(() => setToasts((all) => all.filter((x) => x.id !== id)), 6000);
+  }, { dismiss: (tag: string) => setToasts((all) => all.filter((x) => x.tag !== tag)) }), []);
   const icon = { ok: <CircleCheck size={18} color="var(--ok)" />, warn: <CircleAlert size={18} color="var(--warn)" />,
                  bad: <CircleAlert size={18} color="var(--bad)" />, info: <Info size={18} color="var(--accent-text)" /> };
   return (
@@ -200,7 +204,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div className="toast" key={t.id}>
+          <div className={`toast${t.undo ? " has-undo" : ""}`} key={t.id}>
+            {t.undo && <span className="toast-time" style={{ animationDuration: `${t.undo}ms` }}
+                             onAnimationEnd={() => setToasts((all) => all.filter((x) => x.id !== t.id))} />}
             {icon[t.tone]}
             <div className="grow">
               <div className="title">{t.title}</div>

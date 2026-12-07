@@ -79,7 +79,9 @@ export type Catalog = {
 
 /** How `ask` read a question: the verb it ran and its arguments, with display names. */
 export type AskReading = {
-  verb: "recall" | "why" | "history" | "which"; via: "words" | "model"; entity: string | null; name: string | null;
+  verb: "recall" | "why" | "history" | "which" | "rank"; via: "words" | "model"; entity: string | null; name: string | null;
+  /** rank: highest first or lowest first, and the question's own word for it ("fastest"). */
+  order?: "desc" | "asc"; word?: string;
   attribute: string; label: string; context: Context; member?: string; value?: unknown;
   true_at: string | null; known_at: string | null;
 };
@@ -236,7 +238,7 @@ export const api = {
   remember: (m: string, body: unknown) =>
     call<Remembered>(`/v1/${m}/remember`, { method: "POST", body: JSON.stringify(body) }).then(mine),
   /** A question in plain words, read into one of the verbs and answered. */
-  ask: (m: string, q: string) => call<Asked>(`/v1/${m}/ask?${query({ q })}`),
+  ask: (m: string, q: string, signal?: AbortSignal) => call<Asked>(`/v1/${m}/ask?${query({ q })}`, { signal }),
   /** What you checked: a value that settles a fact, or the context an open question was missing. */
   settle: (m: string, body: SettleBody) =>
     call<Remembered>(`/v1/${m}/settle`, { method: "POST", body: JSON.stringify(body) }).then(mine),
