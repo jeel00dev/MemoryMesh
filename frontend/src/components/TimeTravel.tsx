@@ -94,7 +94,7 @@ export function TimeControl() {
   const [open, setOpen] = useState(false);
   if (start === null) return null;
   return (
-    <div className={`time-control${asOf !== null ? " past" : ""}`}>
+    <div className={`time-control${asOf !== null ? " past" : ""}`} data-tour="time">
       <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>
           <button className="time-btn" aria-label={asOf !== null ? `Time travel: ${longLabel(asOf)}` : "Time travel: now"}>

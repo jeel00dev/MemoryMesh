@@ -1387,3 +1387,55 @@ button.chg-chip.on { border-color: var(--line-strong); background: var(--control
 @keyframes conn-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .conn-strip .conn-dot { animation: none; } }
 
+/* the tour: a spotlight cut into a dimmed screen springs from part to part; a glass card says what each part does */
+.tour { position: fixed; inset: 0; z-index: 70; animation: fade var(--med); }
+.tour.dim { background: rgba(3, 4, 6, 0.62); }
+.tour-hole {
+  position: fixed; border-radius: 16px; pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.26), 0 0 0 200vmax rgba(3, 4, 6, 0.62);
+  transition: top var(--t-smooth) var(--spring-smooth), left var(--t-smooth) var(--spring-smooth),
+              width var(--t-smooth) var(--spring-smooth), height var(--t-smooth) var(--spring-smooth);
+}
+.light .tour-hole { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.95), 0 0 0 200vmax rgba(15, 23, 42, 0.44); }
+.light .tour.dim { background: rgba(15, 23, 42, 0.44); }
+.tour-card {
+  position: fixed; left: 0; top: 0; width: 344px; padding: 12px 14px 14px 16px; border: 1px solid var(--line-strong); border-radius: 18px;
+  background: var(--glass-tint), color-mix(in srgb, var(--raised) 94%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-specular), var(--shadow-pop);
+  transition: transform var(--t-smooth) var(--spring-smooth);
+}
+.tour-hole.still, .tour-card.still { transition: none; }
+.tour-head { display: flex; align-items: center; justify-content: space-between; margin: 0 -4px 4px 0; }
+.tour-step { color: var(--text-3); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
+.tour-body { animation: enter var(--t-snappy) var(--spring-snappy) backwards; }
+.tour-body h2 { font-size: 15.5px; line-height: 22px; font-weight: 650; letter-spacing: -0.012em; }
+.tour-body p { margin-top: 6px; color: var(--text-2); font-size: 13.5px; line-height: 1.55; text-wrap: pretty; }
+.tour-foot { display: flex; align-items: center; gap: 6px; margin-top: 16px; }
+.tour-dots { display: flex; gap: 5px; }
+.tour-dots i { width: 6px; height: 6px; border-radius: 3px; background: var(--line-strong);
+               transition: width var(--t-snappy) var(--spring-snappy), background var(--fast); }
+.tour-dots i.done { background: var(--text-3); }
+.tour-dots i.on { width: 18px; background: var(--accent-text); }
+
+/* a first visit: an invitation in the corner */
+.tour-invite {
+  position: fixed; right: 24px; bottom: 24px; z-index: 30; display: flex; align-items: center; gap: 12px; max-width: 480px;
+  padding: 10px 10px 10px 12px; border: 1px solid var(--line-strong); border-radius: 18px;
+  background: var(--glass-tint), color-mix(in srgb, var(--raised) 92%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-specular), var(--shadow-pop);
+  animation: invite-in var(--t-smooth) var(--spring-smooth) 700ms backwards;
+}
+.tour-invite-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 11px;
+                    background: var(--inset-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--inset-line); }
+.tour-invite-text { display: flex; flex-direction: column; min-width: 0; font-size: 13px; line-height: 1.4; }
+.tour-invite-text span { color: var(--text-2); text-wrap: pretty; }
+/* a part the tour scrolls to keeps clear of the sticky header and the panel's edges */
+[data-tour] { scroll-margin: 84px 24px 24px; }
+@keyframes invite-in { from { opacity: 0; transform: translateY(12px) scale(0.98); } }
+@media (prefers-reduced-motion: reduce) {
+  .tour-hole, .tour-card, .tour-dots i { transition: none; }
+  .tour-body, .tour-invite { animation: none; }
+}
+

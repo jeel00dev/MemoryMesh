@@ -296,7 +296,7 @@ function FactDetail({ fact }: { fact: FactRef }) {
   return (
     <>
       <div className="fact-detail">
-        <section className="card sheen fact-card">
+        <section className="card sheen fact-card" data-tour="fact">
           <div className="fact-head">
             <div className="grow" style={{ minWidth: 0 }}>
               <div className="crumbline">

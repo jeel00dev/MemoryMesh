@@ -157,7 +157,7 @@ function Tiles({ catalog, series, attention, graph }: { catalog: Catalog; series
   if (rest) kinds.push(`${num(rest)} more`);
   const types = new Set(catalog.subjects.map((s) => s.type)).size;
   return (
-    <section className="tiles" aria-label="Summary">
+    <section className="tiles" aria-label="Summary" data-tour="tiles">
       <Tile label="Evidence" hue="--cat-2" value={catalog.counts.observations} points={series.map((d) => d.day.evidence)}
             note={`${num(catalog.counts.claims)} claims from ${graph?.sources.length ?? catalog.sources.length} sources`} />
       <Tile label="Facts" hue="--cat-1" value={facts.length} points={series.map((d) => d.day.decisions.record ?? 0)}
@@ -749,9 +749,11 @@ function Stat({ label, value: v, note, text }: { label: string; value: string; n
 }
 
 /* ---------------------------------------------------------- shared rows */
-function ListCard({ title, count, action, children, empty }: { title: string; count?: number; action?: ReactNode; children?: ReactNode; empty?: ReactNode }) {
+function ListCard({ title, count, action, children, empty, tour }: {
+  title: string; count?: number; action?: ReactNode; children?: ReactNode; empty?: ReactNode; tour?: string;
+}) {
   return (
-    <section className="card list-card">
+    <section className="card list-card" data-tour={tour}>
       <div className="card-head">
         <h2>{title}</h2>
         {count !== undefined && count > 0 && <span className="count-pill num">{num(count)}</span>}
@@ -804,7 +806,7 @@ function AttentionCard({ items }: { items: Attention[] }) {
     Unverified: () => "unverified", Stale: () => "stale", Flag: (n) => (n === 1 ? "flag" : "flags"),
   };
   return (
-    <ListCard title="Needs attention" count={items.length}
+    <ListCard title="Needs attention" count={items.length} tour="attention"
               action={items.length > 6 ? more(`All ${num(items.length)}`, () => openFacts("attention")) : undefined}
               empty={items.length === 0 ? <Empty icon={<Flag size={18} />} title="Nothing waits for you">No disputes, open questions or flags.</Empty> : undefined}>
       {kinds.length > 1 && (

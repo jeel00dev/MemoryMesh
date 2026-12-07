@@ -82,6 +82,9 @@ type Mesh = {
   setRemember: (open: boolean) => void;
   /** Open, and how: "keys" when a shortcut opened it, so it appears at once (keyboard actions are not animated). */
   palette: boolean | "keys";
+  /** The guided tour is open. */
+  tour: boolean;
+  setTour: (on: boolean) => void;
   setPalette: (open: boolean | "keys") => void;
   /** What the settle dialog is open for: a fact to decide, or an open question to answer. */
   settle: SettleTarget | null;
@@ -134,6 +137,7 @@ export function MeshProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useThemeState();
   const [remember, setRemember] = useState(false);
   const [palette, setPalette] = useState<boolean | "keys">(false);
+  const [tour, setTour] = useState(false);
   const [settle, setSettle] = useState<SettleTarget | null>(null);
   const bump = useRef<number | undefined>(undefined);
   const memory = route.memory;
@@ -261,9 +265,9 @@ export function MeshProvider({ children }: { children: ReactNode }) {
     reload: loadMemories,
     setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null, subject: null, filter: null, view: null, at: null }, true),
     catalog, refresh, bump: () => { setVersion((v) => v + 1); refresh(); }, problem, online, model, version, decisions, inbox,
-    theme, setTheme, remember, setRemember, palette, setPalette, settle, setSettle,
+    theme, setTheme, remember, setRemember, palette, setPalette, tour, setTour, settle, setSettle,
     asOf, setAsOf: (t) => navigate({ ...routeRef.current, at: t === null ? null : Math.round(t) }, false),
-  }), [route, navigate, memories, loadMemories, catalog, refresh, problem, online, model, version, decisions, inbox, theme, setTheme, remember, palette, settle, asOf]);
+  }), [route, navigate, memories, loadMemories, catalog, refresh, problem, online, model, version, decisions, inbox, theme, setTheme, remember, palette, tour, settle, asOf]);
 
   return <MeshContext.Provider value={value}>{children}</MeshContext.Provider>;
 }

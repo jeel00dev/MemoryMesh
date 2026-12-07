@@ -1,4 +1,4 @@
-import { Activity, BookText, Check, ChevronsUpDown, Cpu, Download, FileUp, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, RotateCcw, Search, Sun, Trash2, Unplug } from "lucide-react";
+import { Activity, BookText, Check, ChevronsUpDown, Compass, Cpu, Download, FileUp, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, RotateCcw, Search, Sun, Trash2, Unplug } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useLayoutEffect, useRef, useState, ViewTransition, type MouseEvent } from "react";
 import { api } from "./api";
@@ -7,6 +7,7 @@ import { DeleteDialog, exportMemory, ImportDialog } from "./components/MemoryDia
 import { RememberDialog } from "./components/RememberDialog";
 import { SettleDialog } from "./components/SettleDialog";
 import { TimeControl, TimeProvider, TimeStrip } from "./components/TimeTravel";
+import { Tour, TourInvite } from "./components/Tour";
 import { useMesh, type Page, type Theme } from "./lib/mesh";
 import { ActivityPage } from "./pages/Activity";
 import { ConnectPage } from "./pages/Connect";
@@ -59,7 +60,7 @@ export function App() {
           <h1>{title}</h1>
           <div className="grow" />
           <TimeControl />
-          <button className="search-btn" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
+          <button className="search-btn" data-tour="ask" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
             <Search size={15} /> <span>Search or ask</span>
           </button>
           <Tip content={<span>Add evidence <Kbd>N</Kbd></span>}>
@@ -80,6 +81,8 @@ export function App() {
       <RememberDialog />
       <SettleDialog />
       <CommandPalette />
+      <Tour />
+      {route.page === "overview" && mesh.catalog && <TourInvite />}
     </div>
     </TimeProvider>
   );
@@ -90,7 +93,7 @@ export function App() {
 // It stays open while one of its menus is open, so the pointer can travel into the menu.
 // Picking a page closes it at once ("resting") until the pointer leaves; hovering again opens it.
 function Rail() {
-  const { route, go, catalog } = useMesh();
+  const { route, go, catalog, setTour } = useMesh();
   const [menus, setMenus] = useState(0);
   const [resting, setResting] = useState(false);
   const hold = (open: boolean) => setMenus((n) => Math.max(0, n + (open ? 1 : -1)));
@@ -130,7 +133,8 @@ function Rail() {
         <div ref={navBox} className="rail-nav">
           {navPill && <span className="rail-pill" aria-hidden="true" style={{ transform: `translateY(${navPill.y}px)`, height: navPill.h }} />}
           {NAV.map(({ page, label, icon: Icon }) => (
-            <button key={page} className="rail-item" aria-current={route.page === page ? "page" : undefined} onClick={(e) => pick(page, e)} aria-label={label}>
+            <button key={page} className="rail-item" aria-current={route.page === page ? "page" : undefined} onClick={(e) => pick(page, e)} aria-label={label}
+                    data-tour={page === "connect" ? "connect" : undefined}>
               <Icon size={19} strokeWidth={1.6} />
               <span className="rail-label">{label}</span>
               {counts[page] !== undefined && <span className="rail-count">{counts[page]?.toLocaleString("en-US")}</span>}
@@ -138,6 +142,10 @@ function Rail() {
           ))}
         </div>
         <div className="grow" />
+        <button className="rail-item" onClick={() => setTour(true)} aria-label="Take the tour">
+          <Compass size={19} strokeWidth={1.6} />
+          <span className="rail-label">Take the tour</span>
+        </button>
         <a className="rail-item" href="/docs" target="_blank" rel="noreferrer" aria-label="API reference">
           <BookText size={19} strokeWidth={1.6} />
           <span className="rail-label">API reference</span>
