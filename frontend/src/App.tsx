@@ -1,6 +1,6 @@
 import { Activity, BookText, Check, ChevronsUpDown, Cpu, Download, FileUp, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, RotateCcw, Search, Sun, Trash2, Unplug } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, ViewTransition, type MouseEvent } from "react";
 import { api } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
 import { DeleteDialog, exportMemory, ImportDialog } from "./components/MemoryDialogs";
@@ -27,6 +27,9 @@ const NAV: { page: Page; label: string; icon: typeof LayoutGrid }[] = [
 export function App() {
   const mesh = useMesh();
   const { route, setPalette, setRemember } = mesh;
+  // A new page starts at its top (set before the view transition captures it).
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { panel.current?.scrollTo({ top: 0 }); }, [route.page, route.memory]);
 
   // Keyboard: ⌘K or / searches, N remembers. Never while typing.
   useEffect(() => {
@@ -49,7 +52,9 @@ export function App() {
     <TimeProvider>
     <div className="shell">
       <Rail />
-      <main className={`panel page-${route.page}${mesh.asOf !== null ? " past" : ""}`}>
+      {/* moving to another page crossfades the panel (page changes run as transitions); nothing else animates it */}
+      <ViewTransition default="none" update="page-swap">
+      <main ref={panel} className={`panel page-${route.page}${mesh.asOf !== null ? " past" : ""}`}>
         <header className="header">
           <h1>{title}</h1>
           <div className="grow" />
@@ -62,6 +67,7 @@ export function App() {
           </Tip>
         </header>
         <TimeStrip />
+        <ConnectionStrip />
         <div className="content">
           {route.page === "overview" && <OverviewPage />}
           {route.page === "facts" && <FactsPage />}
@@ -70,6 +76,7 @@ export function App() {
           {route.page === "connect" && <ConnectPage />}
         </div>
       </main>
+      </ViewTransition>
       <RememberDialog />
       <SettleDialog />
       <CommandPalette />
@@ -266,6 +273,21 @@ function FirstRun() {
         </div>
         {connect && <div style={{ marginTop: 32, textAlign: "left" }}><ConnectPage /></div>}
       </div>
+    </div>
+  );
+}
+
+/** While the server cannot be reached: what is on screen stays, and a strip says so. The live stream reconnects by
+ *  itself, and everything is fetched again when it does. */
+function ConnectionStrip() {
+  const { online, bump } = useMesh();
+  if (online) return null;
+  return (
+    <div className="conn-strip" role="status">
+      <span className="conn-dot" />
+      <span><b>Can't reach MemoryMesh.</b> <span className="muted">Showing what was loaded; it reconnects by itself.</span></span>
+      <div className="grow" />
+      <Button size="sm" variant="ghost" onClick={bump}>Try now</Button>
     </div>
   );
 }

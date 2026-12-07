@@ -1,7 +1,7 @@
 import { Activity, CornerDownLeft, LayoutGrid, ListTree, Monitor, Moon, Network, Plug, Plus, Search, Sparkles, Sun } from "lucide-react";
 import { Dialog, VisuallyHidden } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, type Asked, type FactRef } from "../api";
+import { api, type ApiError, type Asked, type FactRef } from "../api";
 import { attr, ctx, value } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { Kbd } from "../ui/kit";
@@ -40,7 +40,7 @@ export function CommandPalette() {
     const timer = window.setTimeout(() => latest.current === mine && setSlow(true), 1200);
     api.ask(memory, question.trim(), controller.signal)
       .then((r) => { if (latest.current === mine) setAsked(r); })
-      .catch((e: Error) => { if (latest.current === mine && e.name !== "AbortError") setAsked({ question, text: e.message, understood: null }); })
+      .catch((e: ApiError) => { if (latest.current === mine && e.name !== "AbortError") setAsked({ question, text: e.message, understood: null, offline: e.code === "offline" }); })
       .finally(() => { window.clearTimeout(timer); if (latest.current === mine) { setAsking(false); setSlow(false); } });
   };
   const cancel = () => { latest.current++; abort.current?.abort(); setAsking(false); setSlow(false); };

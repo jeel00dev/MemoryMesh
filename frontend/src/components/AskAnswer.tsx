@@ -1,6 +1,6 @@
 // The answer to a question asked in plain words, inside the command palette: the value first, then how the question
 // was read, so a wrong reading is easy to spot. Every row opens its fact.
-import { ArrowRight, ChevronRight, Cpu, Sparkles } from "lucide-react";
+import { ArrowRight, ChevronRight, Cpu, Sparkles, Unplug } from "lucide-react";
 import type { CSSProperties } from "react";
 import type { Answer, Asked, FactRef } from "../api";
 import { ACTION, attr, ctx, firstSentence, nameOf, stated, value } from "../lib/format";
@@ -51,6 +51,15 @@ export function followUps(asked: Asked): string[] {
 
 export function AskAnswer({ asked, onOpen, onAsk }: { asked: Asked; onOpen: (f: FactRef) => void; onAsk?: (q: string) => void }) {
   const u = asked.understood;
+  if (!u && asked.offline) {
+    return (
+      <div className="ask">
+        <div className="ask-head"><Unplug size={14} /> Not reachable</div>
+        <div className="ask-text">{asked.text} Nothing could be looked up.</div>
+        <div className="ask-hint">The app reconnects by itself; ask again in a moment.</div>
+      </div>
+    );
+  }
   if (!u) {
     return (
       <div className="ask">

@@ -44,7 +44,7 @@
   --accent-soft: rgba(87, 171, 90, 0.12);
   --accent-soft-2: rgba(87, 171, 90, 0.22);
   --glow: #57ab5a;
-  --focus: #22c55e;
+  --focus: #57ab5a; /* GitHub's dimmed green, as the accent text */
 
   /* the five colours, each a family: a bright step (accents, glows, the map), a second step, a quiet fill */
   --green: #57ab5a;  --green-2: #8ddb8c;  --green-soft: rgba(87, 171, 90, 0.14);
@@ -187,7 +187,7 @@
   --accent-soft: rgba(31, 136, 61, 0.1);
   --accent-soft-2: rgba(31, 136, 61, 0.18);
   --glow: #1f883d;
-  --focus: #16a34a;
+  --focus: #1a7f37;
   --green: #1a7f37;  --green-2: #4ac26b;  --green-soft: rgba(31, 136, 61, 0.1);
   --yellow: #9a6700; --yellow-2: #d4a72c; --yellow-soft: rgba(212, 167, 44, 0.14);
   --orange: #bc4c00; --orange-2: #fb8f44; --orange-soft: rgba(188, 76, 0, 0.08);

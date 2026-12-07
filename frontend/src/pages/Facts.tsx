@@ -19,7 +19,7 @@ import {
 } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { kindLabel, prettyKinds, SourceIcon } from "../ui/brand";
-import { Badge, Button, Empty, FullText, Reveal, Segmented, Tip, useToast } from "../ui/kit";
+import { Badge, Button, Empty, FullText, Reveal, Segmented, Tip, useRovingRows, useToast } from "../ui/kit";
 import { attentionOf, Loading } from "./Overview";
 
 const refOf = (entity: string, f: { attribute: string; context: Record<string, string>; member?: string }): FactRef =>
@@ -111,7 +111,7 @@ function Navigator({ catalog, selected, initial, attention, onSelect }: {
   const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   const current = useRef<HTMLButtonElement>(null);
-  const scroller = useRef<HTMLDivElement>(null);
+  const { ref: scroller, onKeyDown: onRowKey } = useRovingRows<HTMLDivElement>("button");
   useEffect(() => {
     const item = current.current, box = scroller.current;
     if (item && box) box.scrollTop = item.offsetTop - box.offsetTop - box.clientHeight / 2 + item.clientHeight / 2;
@@ -160,7 +160,7 @@ function Navigator({ catalog, selected, initial, attention, onSelect }: {
           {filter.kind === "type" && <button className="filter-chip on" onClick={() => setFilter({ kind: "all" })}>{typeLabel(filter.type)}<X size={12} /></button>}
         </div>
       </div>
-      <div className="nav-scroll" ref={scroller}>
+      <div className="nav-scroll" ref={scroller} onKeyDown={onRowKey} role="group" aria-label="Facts by subject: the arrow keys move between rows">
         {total === 0 && <div className="empty small">No fact matches.</div>}
         {groups.map(([type, subjects]) => {
           const tid = `t:${type}`;
@@ -429,11 +429,12 @@ function Properties({ fact, history, answer, catalog, compact }: { fact: FactRef
   // conclusions this fact feeds: derived attributes whose premise it is, on the same subject and context
   const feeds = (subject?.facts ?? []).filter((f) => f.derived && catalog.attributes.find((a) => a.name === f.attribute)?.derived_from.includes(fact.attribute)
                                                 && ctx(f.context) === ctx(fact.context));
-  const rows: [string, ReactNode][] = [
-    ["Evidence", <>{num(history.evidence.length)}{history.evidence.length > 0 && <span className="faint"> · {num(support)} support</span>}</>],
-    ["Sources", <>{num(sources.size)}{answer?.independent_sources ? <span className="faint"> · {answer.independent_sources} independent</span> : null}</>],
-    ["Decisions", <>{num(history.decisions.length)}<span className="faint"> · {num(changes.length)} changed it</span></>],
-    ["Last change", last ? <Tip content={when(last.at)}><span>{short(last.at)} · {last.source ?? ""}</span></Tip> : "—"],
+  // label, value, and a detail: after a dot in the panel, on a line of its own in the compact strip
+  const rows: [string, ReactNode, ReactNode?][] = [
+    ["Evidence", num(history.evidence.length), history.evidence.length > 0 ? `${num(support)} support` : null],
+    ["Sources", num(sources.size), answer?.independent_sources ? `${answer.independent_sources} independent` : null],
+    ["Decisions", num(history.decisions.length), `${num(changes.length)} changed it`],
+    ["Last change", last ? <Tip content={when(last.at)}><span>{short(last.at)}</span></Tip> : "—", last?.source ?? null],
     ...(answer?.confirm_every ? [["Confirmed", (
       <span className="fresh-row">
         <FreshnessRing confirmed={answer.confirmed} window={answer.confirm_every} at={Date.parse(answer.true_at)} />
@@ -447,7 +448,7 @@ function Properties({ fact, history, answer, catalog, compact }: { fact: FactRef
   if (compact) {
     return (
       <div className="props-strip">
-        {rows.map(([k, v]) => <div key={k}><span>{k}</span><b>{v}</b></div>)}
+        {rows.map(([k, v, more]) => <div key={k}><span>{k}</span><b>{v}</b>{more && <span className="faint">{more}</span>}</div>)}
       </div>
     );
   }
@@ -455,7 +456,7 @@ function Properties({ fact, history, answer, catalog, compact }: { fact: FactRef
     <div className="card props">
       <div className="props-head">Properties</div>
       <dl className="props-list">
-        {rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+        {rows.map(([k, v, more]) => <div key={k}><dt>{k}</dt><dd>{v}{more && <span className="faint"> · {more}</span>}</dd></div>)}
         <div><dt>Subject</dt><dd><button className="crumb-link" onClick={() => openGraph(fact.entity)}>{subject?.name ?? fact.entity}</button><span className="faint"> · {typeLabel(subject?.type, false)}</span></dd></div>
         {spec && !spec.derived && (
           <div><dt>Rules</dt><dd className="rules">

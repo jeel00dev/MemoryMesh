@@ -304,7 +304,10 @@ def cmd_serve(args) -> int:
     from .api import create_app
 
     console.print(f"MemoryMesh on http://{args.host}:{args.port}  (API reference: /docs)")
-    uvicorn.run(create_app(read_inbox=not args.no_reader), host=args.host, port=args.port, log_level="warning")
+    # Open pages hold a live event stream that never ends by itself: on Ctrl+C, wait for it at most 2 seconds, then
+    # close it (the pages notice, say so, and reconnect when the server is back).
+    uvicorn.run(create_app(read_inbox=not args.no_reader), host=args.host, port=args.port, log_level="warning",
+                timeout_graceful_shutdown=2)
     return 0
 
 

@@ -227,3 +227,27 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     </ToastContext.Provider>
   );
 }
+
+/** One Tab stop for a long list. Tab lands on the row marked current (or the first); the arrow keys, Home and End move
+ *  between rows; Tab leaves the list. Rows are the elements `selector` matches inside the element given `ref`. */
+export function useRovingRows<T extends HTMLElement>(selector: string) {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const rows = [...(ref.current?.querySelectorAll<HTMLElement>(selector) ?? [])];
+    const anchor = rows.find((r) => r.getAttribute("aria-current") === "true") ?? rows[0];
+    for (const r of rows) r.tabIndex = r === anchor ? 0 : -1;
+  });
+  const onKeyDown = (e: KeyboardEvent<T>) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(selector)];
+    const at = rows.indexOf(document.activeElement as HTMLElement);
+    if (at < 0) return; // focus is inside a row's own controls: leave the keys to them
+    const next = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)));
+    e.preventDefault();
+    rows[at].tabIndex = -1;
+    rows[next].tabIndex = 0;
+    rows[next].focus();
+  };
+  return { ref, onKeyDown };
+}
+

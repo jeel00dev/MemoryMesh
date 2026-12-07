@@ -6,8 +6,8 @@
 //   5. Two equal cards: where knowledge comes from, what it is about.
 // Colour carries meaning only where something needs a person (amber, red); everything else stays neutral.
 import NumberFlow from "@number-flow/react";
-import { ArrowRight, ArrowRightLeft, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleSlash, Clock3, Flag, GitCommitVertical, Hourglass, Plus, Scale, TriangleAlert } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ArrowRight, ArrowRightLeft, ChartColumnStacked, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleSlash, Clock3, Flag, GitCommitVertical, Grid3x3, Hourglass, Plus, Scale, Table2, TriangleAlert } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { api, type ActivityDay, type Catalog, type Change, type ChangeKind, type Changes, type FactRef, type FactState, type MemoryGraph } from "../api";
 import { ACTION, attr, compact, ctx, ms, num, short, typeLabel, typeRank, value, when, type Tone } from "../lib/format";
 import { useMesh, type SettleTarget } from "../lib/mesh";
@@ -149,14 +149,19 @@ function Tiles({ catalog, series, attention, graph }: { catalog: Catalog; series
   const byKind = new Map<string, number>();
   for (const a of attention) byKind.set(a.kind, (byKind.get(a.kind) ?? 0) + 1);
   const plural: Record<string, string> = { Dispute: "disputes", Question: "questions", Unverified: "unverified", Stale: "stale", Flag: "flags" };
-  const kinds = [...byKind].map(([k, n]) => `${n} ${n === 1 ? k.toLowerCase() : plural[k] ?? k.toLowerCase()}`);
+  // the two kinds that most need a person first (disputes, then questions), and the rest as a count
+  const ORDER = ["Dispute", "Question", "Stale", "Unverified", "Flag"];
+  const sorted = [...byKind].sort(([a], [b]) => (ORDER.indexOf(a) + 99) % 99 - (ORDER.indexOf(b) + 99) % 99);
+  const kinds = sorted.slice(0, 2).map(([k, n]) => `${n} ${n === 1 ? k.toLowerCase() : plural[k] ?? k.toLowerCase()}`);
+  const rest = sorted.slice(2).reduce((n, [, c]) => n + c, 0);
+  if (rest) kinds.push(`${num(rest)} more`);
   const types = new Set(catalog.subjects.map((s) => s.type)).size;
   return (
     <section className="tiles" aria-label="Summary">
       <Tile label="Evidence" hue="--cat-2" value={catalog.counts.observations} points={series.map((d) => d.day.evidence)}
             note={`${num(catalog.counts.claims)} claims from ${graph?.sources.length ?? catalog.sources.length} sources`} />
       <Tile label="Facts" hue="--cat-1" value={facts.length} points={series.map((d) => d.day.decisions.record ?? 0)}
-            note={`${num(catalog.subjects.length)} subjects${types > 1 ? ` of ${types} kinds` : ""} · ${num(derived)} by rules`} />
+            note={`${num(catalog.subjects.length)} subjects${types > 1 ? ` of ${types} kinds` : ""}${derived ? ` · ${num(derived)} by rules` : ""}`} />
       <Tile label="Changes" hue="--cat-3" value={changes} points={series.map((d) => sumOf(d.day, SERIES[0].actions))}
             note={`${num(corrections)} correction${corrections === 1 ? "" : "s"} · ${num(total(SERIES[1].actions))} confirmations`} />
       <Tile label="Needs attention" hue="--cat-5" value={attention.length} tone={attention.length ? "warn" : undefined}
@@ -220,6 +225,7 @@ const MONTH = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric",
 const MON = new Intl.DateTimeFormat("en-GB", { month: "short", timeZone: "UTC" });
 const LONG_DAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const DAY_MON = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const WEEK_DAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", timeZone: "UTC" });
 const keyOf = (t: number) => new Date(t).toISOString().slice(0, 10);
 const tOf = (key: string) => Date.parse(`${key}T00:00:00Z`);
 export const monthOf = (key: string) => key.slice(0, 7);
@@ -240,10 +246,10 @@ const active = (d: ActivityDay) => d.evidence > 0 || Object.keys(d.decisions).le
 type Dim = "sources" | "outcome" | "kinds";
 type Series = { id: string; label: string; color: string; of: (d: ActivityDay) => number; parts?: (d: ActivityDay) => [string, number][] };
 const CAT = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5", "--cat-6"];
-const DIMS: { id: Dim; label: string; unit: string }[] = [
-  { id: "sources", label: "Sources", unit: "pieces of evidence" },
-  { id: "outcome", label: "Outcome", unit: "decisions" },
-  { id: "kinds", label: "Subjects", unit: "claims" },
+const DIMS: { id: Dim; label: string; unit: string; one: string }[] = [
+  { id: "sources", label: "Sources", unit: "pieces of evidence", one: "piece of evidence" },
+  { id: "outcome", label: "Outcome", unit: "decisions", one: "decision" },
+  { id: "kinds", label: "Subjects", unit: "claims", one: "claim" },
 ];
 
 function seriesFor(dim: Dim, days: ActivityDay[], sources: { id: string; name: string }[]): Series[] {
@@ -293,6 +299,7 @@ function MonthCard({ days, sources, month, first, last, onMonth, until }: {
 }) {
   const [wrap, width] = useWidth(900);
   const [dim, setDim] = useState<Dim>("sources");
+  const [asTable, setAsTable] = useState(false); // the same month as numbers: for exact counts and screen readers
   const [hover, setHover] = useState<{ i: number; id: string } | null>(null);
   const series = useMemo(() => seriesFor(dim, days, sources), [dim, days, sources]);
   const byDay = useMemo(() => new Map(days.map((d) => [d.day, d])), [days]);
@@ -302,11 +309,13 @@ function MonthCard({ days, sources, month, first, last, onMonth, until }: {
   const totals = values.map((v) => v.reduce((a, b) => a + b, 0));
   const monthTotal = totals.reduce((a, b) => a + b, 0);
   const unit = DIMS.find((x) => x.id === dim)!.unit;
+  const unitOf = (n: number) => (n === 1 ? DIMS.find((x) => x.id === dim)!.one : unit);
 
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [focus, setFocus] = useState<string | null>(null);   // a series pointed at in the legend
   const [pinned, setPinned] = useState<string | null>(null); // or clicked
-  const lit = pinned ?? focus;
+  const counted = (id: string) => values.some((v) => v[series.findIndex((x) => x.id === id)] > 0);
+  const lit = (pinned && counted(pinned) ? pinned : null) ?? focus; // a series with nothing this month cannot stay lit
 
   const H = 276, top = 20, bottom = 30, left = 40, right = 6;
   const plotH = H - top - bottom, plotW = Math.max(200, width - left - right);
@@ -341,9 +350,35 @@ function MonthCard({ days, sources, month, first, last, onMonth, until }: {
     });
     return segs;
   });
-  const legend = series.map((x, j) => ({ ...x, total: values.reduce((n, v) => n + v[j], 0) }))
-    .sort((a, b) => b.total - a.total);
+  // the series that have something this month, largest first (empty ones are left out of the legend and the table)
+  const legend = series.map((x, j) => ({ ...x, j, total: values.reduce((n, v) => n + v[j], 0) }))
+    .filter((x) => x.total > 0).sort((a, b) => b.total - a.total);
   const busiest = totals.indexOf(Math.max(...totals));
+
+  // The chart is one stop for the keyboard: left and right move between days that have evidence, up and down along a
+  // day's bar, Home and End to the first and last; the readout under the pointer follows (and is announced).
+  const filled = bars.map((segs, i) => (segs.length ? i : -1)).filter((i) => i >= 0);
+  const onChartKey = (e: ReactKeyboardEvent<SVGSVGElement>) => {
+    if (!filled.length) return;
+    const cur = hover ?? { i: filled[filled.length - 1], id: bars[filled[filled.length - 1]][0].s.id };
+    const at = Math.max(0, filled.indexOf(cur.i));
+    const stack = bars[cur.i];
+    const j = Math.max(0, stack.findIndex((g) => g.s.id === cur.id));
+    let i = cur.i, id = cur.id;
+    switch (e.key) {
+      case "ArrowRight": i = filled[Math.min(filled.length - 1, at + 1)]; break;
+      case "ArrowLeft": i = filled[Math.max(0, at - 1)]; break;
+      case "Home": i = filled[0]; break;
+      case "End": i = filled[filled.length - 1]; break;
+      case "ArrowUp": id = stack[Math.min(stack.length - 1, j + 1)].s.id; break;
+      case "ArrowDown": id = stack[Math.max(0, j - 1)].s.id; break;
+      case "Escape": setHover(null); return;
+      default: return;
+    }
+    e.preventDefault();
+    if (i !== cur.i) id = bars[i].find((g) => g.s.id === cur.id)?.s.id ?? bars[i][0].s.id; // the same source on the next day, if it has one
+    setHover({ i, id });
+  };
   const labelEvery = slot >= 22 ? 1 : slot >= 12 ? 2 : 5;
   const today = keyOf(until ?? Date.now());
   const momentAt = until !== null ? keys.indexOf(today) : -1;
@@ -364,7 +399,7 @@ function MonthCard({ days, sources, month, first, last, onMonth, until }: {
     <section className="card chart-card month-card">
       <div className="card-head">
         <h2>Activity</h2>
-        <span className="sub"><b className="num">{num(monthTotal)}</b> {unit} in {monthName(month)}
+        <span className="sub"><b className="num">{num(monthTotal)}</b> {unitOf(monthTotal)} in {monthName(month)}
           {totals[busiest] > 0 && <> · busiest {DAY_MON.format(tOf(keys[busiest]))} with {num(totals[busiest])}</>}</span>
         <div className="grow" />
         <Segmented label="Stack the bars by">
@@ -377,11 +412,21 @@ function MonthCard({ days, sources, month, first, last, onMonth, until }: {
           <span className="month-name num">{monthName(month)}</span>
           <button className="icon-btn" disabled={month >= last} onClick={() => onMonth(shiftMonth(month, 1))} aria-label="Next month"><ChevronRight size={16} /></button>
         </div>
+        <Tip content={asTable ? "Show as a chart" : "Show as a table"}>
+          <button className="icon-btn view-toggle" aria-pressed={asTable} aria-label="Show as a table"
+                  onClick={() => { setAsTable(!asTable); setHover(null); }}>
+            {asTable ? <ChartColumnStacked size={16} /> : <Table2 size={16} />}
+          </button>
+        </Tip>
       </div>
       <div ref={wrap} className={`activity-chart${hover ? " hovering" : ""}${lit ? " focusing" : ""}`} onMouseLeave={() => setHover(null)}>
+        {asTable ? <MonthTable keys={keys.filter((k) => k <= today)} values={values} totals={totals} columns={legend} busiest={busiest}
+                               caption={`${num(monthTotal)} ${unit} in ${monthName(month)}, per day`} empty={`No ${unit} in ${monthName(month)}.`} /> : (<>
         {/* keyed by month and stacking, so the bars grow again when either changes */}
-        <svg key={`${month}-${dim}`} width={width} height={H} role="group"
-             aria-label={`${num(monthTotal)} ${unit} over the ${keys.length} days of ${monthName(month)}, by ${DIMS.find((d) => d.id === dim)!.label.toLowerCase()}`}>
+        <svg key={`${month}-${dim}`} width={width} height={H} role="group" tabIndex={0} onKeyDown={onChartKey}
+             onFocus={() => { if (!hover && filled.length) setHover({ i: filled[filled.length - 1], id: bars[filled[filled.length - 1]][0].s.id }); }}
+             onBlur={() => setHover(null)}
+             aria-label={`${num(monthTotal)} ${unit} over the ${keys.length} days of ${monthName(month)}, by ${DIMS.find((d) => d.id === dim)!.label.toLowerCase()}. Arrow keys move between days and along a day's bar.`}>
           <defs>
             {/* each colour as itself at the top of a segment, settling a little into the card at its foot */}
             {series.map((x) => (
@@ -452,15 +497,14 @@ function MonthCard({ days, sources, month, first, last, onMonth, until }: {
             const h = g.y0 - g.y1;
             return (
               <rect key={`h${d.day}${g.s.id}`} className="hit" x={x0(i) - gap / 2} y={Math.min(g.y1, g.y0 - 8)} width={slot} height={Math.max(8, h)}
-                    tabIndex={0} role="img" aria-label={`${g.s.label}, ${LONG_DAY.format(tOf(d.day))}: ${num(g.n)} of ${num(totals[i])}`}
-                    onPointerEnter={() => setHover({ i, id: g.s.id })} onFocus={() => setHover({ i, id: g.s.id })} onBlur={() => setHover(null)} />
+                    aria-hidden="true" onPointerEnter={() => setHover({ i, id: g.s.id })} />
             );
           }))}
         </svg>
         {tip && (
           <div className="chart-tip activity-tip" role="status" style={{ left: tip.left, top: tip.top }}>
             <div className="tip-head">{LONG_DAY.format(tOf(rows[tip.i].day))}</div>
-            <div className="tip-big num">{num(totals[tip.i])}<span className="tip-share">{unit}</span></div>
+            <div className="tip-big num">{num(totals[tip.i])}<span className="tip-share">{unitOf(totals[tip.i])}</span></div>
             <div className="tip-rows">
               {tip.stack.map((g) => (
                 <div key={g.s.id} className={`tip-row${g.s.id === hover!.id ? " on" : ""}`}>
@@ -474,7 +518,9 @@ function MonthCard({ days, sources, month, first, last, onMonth, until }: {
             </div>
           </div>
         )}
+        </>)}
       </div>
+      {!asTable && (
       <div className="month-legend" role="list" aria-label="Series: point at one to focus it, click to keep it focused">
         {legend.map((x) => (
           <button key={x.id} type="button" role="listitem" aria-pressed={pinned === x.id}
@@ -488,6 +534,7 @@ function MonthCard({ days, sources, month, first, last, onMonth, until }: {
           </button>
         ))}
       </div>
+      )}
     </section>
   );
 }
@@ -517,6 +564,7 @@ function YearCard({ days, graph, month, onMonth, until }: {
 }) {
   const [wrap, width] = useWidth(900);
   const [hover, setHover] = useState<{ key: string; n: number; x: number; y: number } | null>(null);
+  const [asTable, setAsTable] = useState(false);
   const today = keyOf(until ?? Date.now()); // time travel: the year ends at the moment shown
   const byDay = useMemo(() => new Map(days.map((d) => [d.day, d.evidence])), [days]);
   const lastDay = days.filter(active).at(-1)?.day ?? today;
@@ -566,6 +614,7 @@ function YearCard({ days, graph, month, onMonth, until }: {
         <Stat label="Longest streak" value={`${num(longest.length)} day${longest.length === 1 ? "" : "s"}`} note={span(longest)} />
       </div>
       <div ref={wrap} className="year-grid" onMouseLeave={() => setHover(null)}>
+        {asTable ? <YearTable days={days} from={start} to={end} month={month} onMonth={onMonth} /> : (
         <svg width={gridW} height={gridH} role="img" aria-label={`Evidence per day over the ${weeks} weeks to ${LONG_DAY.format(end)}`}>
           {months.map((m) => <text key={m.c} x={labelW + m.c * (cell + gap)} y={11} className={`axis${m.month === month ? " on" : ""}`}>{m.label}</text>)}
           {shownCols.length > 0 && (
@@ -585,19 +634,107 @@ function YearCard({ days, graph, month, onMonth, until }: {
           {/* the day under the pointer: a ring drawn inside its own square, so it never covers a neighbour */}
           {hover && <rect className="heat-ring" x={hover.x + 0.75} y={hover.y + 0.75} width={cell - 1.5} height={cell - 1.5} rx={2} />}
         </svg>
+        )}
       </div>
       <div className="year-foot">
         {/* what the pointer is on reads here, below the grid, rather than in a box over it */}
         <span className="faint year-readout" role="status">
-          {hover ? <><b className="num">{hover.n ? num(hover.n) : "No"}</b> {hover.n === 1 ? "piece" : "pieces"} of evidence · {LONG_DAY.format(tOf(hover.key))}</>
-                 : "Click a day to see its month above"}
+          {asTable ? "Choose a month to see it above"
+            : hover ? <><b className="num">{hover.n ? num(hover.n) : "No"}</b> {hover.n === 1 ? "piece" : "pieces"} of evidence · {LONG_DAY.format(tOf(hover.key))}</>
+            : "Click a day to see its month above"}
         </span>
         <div className="grow" />
-        <span className="faint">Less</span>
-        {[0, 1, 2, 3, 4].map((l) => <i key={l} className={`heat-key l${l}`} />)}
-        <span className="faint">More</span>
+        {!asTable && <>
+          <span className="faint">Less</span>
+          {[0, 1, 2, 3, 4].map((l) => <i key={l} className={`heat-key l${l}`} />)}
+          <span className="faint">More</span>
+        </>}
+        <Tip content={asTable ? "Show as a grid" : "Show as a table"}>
+          <button className="icon-btn view-toggle" aria-pressed={asTable} aria-label="Show the year as a table" onClick={() => { setAsTable(!asTable); setHover(null); }}>
+            {asTable ? <Grid3x3 size={15} /> : <Table2 size={15} />}
+          </button>
+        </Tip>
       </div>
     </section>
+  );
+}
+
+/** The month as numbers: a row per day, a column per series in the legend's order, totals at the foot. */
+function MonthTable({ keys, values, totals, columns, busiest, caption, empty }: {
+  keys: string[]; values: number[][]; totals: number[]; columns: { id: string; label: string; color: string; j: number; total: number }[];
+  busiest: number; caption: string; empty: string;
+}) {
+  if (!columns.length) return <div className="data-empty">{empty}</div>;
+  const all = (i: number) => totals[i];
+  return (
+    <div className="data-table-wrap">
+      <table className="data-table">
+        <caption className="sr-only">{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Day</th>
+            {columns.map((c) => <th key={c.id} scope="col"><i style={{ background: c.color }} />{c.label}</th>)}
+            <th scope="col">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {keys.map((k, i) => (
+            <tr key={k} className={i === busiest && all(i) ? "peak" : all(i) ? undefined : "empty"}>
+              <th scope="row">{WEEK_DAY.format(tOf(k))}</th>
+              {columns.map((c) => <td key={c.id}>{values[i][c.j] ? num(values[i][c.j]) : <span className="z">–</span>}</td>)}
+              <td className="sum">{all(i) ? num(all(i)) : <span className="z">–</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">Month</th>
+            {columns.map((c) => <td key={c.id}>{num(c.total)}</td>)}
+            <td className="sum">{num(columns.reduce((n, c) => n + c.total, 0))}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
+/** The year as numbers: a row per month with its evidence, active days and busiest day. A month opens in the chart. */
+function YearTable({ days, from, to, month, onMonth }: { days: ActivityDay[]; from: number; to: number; month: string; onMonth: (m: string) => void }) {
+  const rows = useMemo(() => {
+    const by = new Map<string, { month: string; evidence: number; active: number; peak: ActivityDay | null }>();
+    for (let t = from; t <= to; t += DAY_MS) {
+      const m = monthOf(keyOf(t));
+      if (!by.has(m)) by.set(m, { month: m, evidence: 0, active: 0, peak: null });
+    }
+    for (const d of days) {
+      const t = tOf(d.day);
+      if (t < from || t > to) continue;
+      const r = by.get(monthOf(d.day))!;
+      r.evidence += d.evidence;
+      if (active(d)) r.active += 1;
+      if (d.evidence > (r.peak?.evidence ?? 0)) r.peak = d;
+    }
+    return [...by.values()];
+  }, [days, from, to]);
+  return (
+    <div className="data-table-wrap year">
+      <table className="data-table">
+        <caption className="sr-only">Evidence per month, {DAY_MON.format(from)} to {LONG_DAY.format(to)}</caption>
+        <thead>
+          <tr><th scope="col">Month</th><th scope="col">Evidence</th><th scope="col">Active days</th><th scope="col">Busiest day</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.month} className={`${r.month === month ? "on" : ""}${r.evidence ? "" : " empty"}`}>
+              <th scope="row"><button className="link-btn" onClick={() => onMonth(r.month)} aria-current={r.month === month || undefined}>{monthName(r.month)}</button></th>
+              <td>{r.evidence ? num(r.evidence) : <span className="z">–</span>}</td>
+              <td>{r.active ? num(r.active) : <span className="z">–</span>}</td>
+              <td>{r.peak ? <>{DAY_MON.format(tOf(r.peak.day))} <span className="faint">· {num(r.peak.evidence)}</span></> : <span className="z">–</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

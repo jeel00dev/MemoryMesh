@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, contextParam, listen, own, type Catalog, type Context, type Decision, type FactRef, type Message } from "../api";
 import { useToast } from "../ui/kit";
 import { ACTION, attr, firstSentence, iso, ms, nameOf, setLabels, setNames, stated } from "./format";
@@ -70,6 +70,8 @@ type Mesh = {
   /** Refetch everything that depends on the memory's contents. */
   bump: () => void;
   problem: string | null;
+  /** False while the server cannot be reached; everything is fetched again when it is back. */
+  online: boolean;
   model: string;
   version: number;
   decisions: Decision[];
@@ -123,6 +125,8 @@ export function MeshProvider({ children }: { children: ReactNode }) {
   const [memories, setMemories] = useState<string[] | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [online, setOnline] = useState(true);
+  const wasOnline = useRef(true);
   const [model, setModel] = useState("off");
   const [version, setVersion] = useState(0);
   const [decisions, setDecisions] = useState<Decision[]>([]);
@@ -138,12 +142,15 @@ export function MeshProvider({ children }: { children: ReactNode }) {
 
   // URL <-> route. Page changes create history entries; moving the clocks does not.
   const navigate = useCallback((next: Route, push: boolean) => {
-    setRoute(next);
+    // a new page or memory is a transition, so the panel crossfades; moving a clock or a selection is immediate
+    const cur = routeRef.current;
+    if (next.page !== cur.page || next.memory !== cur.memory) startTransition(() => setRoute(next));
+    else setRoute(next);
     const target = format(next);
     if (target !== window.location.hash) window.history[push ? "pushState" : "replaceState"](null, "", target);
   }, []);
   useEffect(() => {
-    const onHash = () => setRoute(parse(window.location.hash));
+    const onHash = () => startTransition(() => setRoute(parse(window.location.hash)));
     window.addEventListener("popstate", onHash);
     return () => window.removeEventListener("popstate", onHash);
   }, []);
@@ -172,7 +179,7 @@ export function MeshProvider({ children }: { children: ReactNode }) {
     const mine = ++latestCatalog.current;
     api.catalog(memory, asOf !== null ? iso(asOf) : null)
       .then((c) => { if (mine !== latestCatalog.current) return; setLabels(c.attributes); setNames(c.subjects); setCatalog(c); setProblem(null); })
-      .catch((e: ApiError) => setProblem(e.message));
+      .catch((e: ApiError) => { setProblem(e.message); if (e.code === "offline") { wasOnline.current = false; setOnline(false); } });
   }, [memory, asOf]);
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => { setCatalog(null); }, [memory]);
@@ -228,6 +235,12 @@ export function MeshProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(gather.current);
         gather.current = window.setTimeout(announce, 700);
       },
+      state: (up) => {
+        // back after a drop: fetch everything again, since decisions may have been made meanwhile
+        if (up && !wasOnline.current) { setVersion((v) => v + 1); refresh(); }
+        wasOnline.current = up;
+        setOnline(up);
+      },
       message: (m) => {
         setInbox((all) => [m, ...all.filter((x) => x.inbox !== m.inbox)].slice(0, 30));
         if (m.observation) viaInbox.current.add(m.observation);
@@ -247,10 +260,10 @@ export function MeshProvider({ children }: { children: ReactNode }) {
     memories,
     reload: loadMemories,
     setMemory: (m) => navigate({ memory: m, page: route.page, fact: null, t: null, k: null, subject: null, filter: null, view: null, at: null }, true),
-    catalog, refresh, bump: () => { setVersion((v) => v + 1); refresh(); }, problem, model, version, decisions, inbox,
+    catalog, refresh, bump: () => { setVersion((v) => v + 1); refresh(); }, problem, online, model, version, decisions, inbox,
     theme, setTheme, remember, setRemember, palette, setPalette, settle, setSettle,
     asOf, setAsOf: (t) => navigate({ ...routeRef.current, at: t === null ? null : Math.round(t) }, false),
-  }), [route, navigate, memories, loadMemories, catalog, refresh, problem, model, version, decisions, inbox, theme, setTheme, remember, palette, settle, asOf]);
+  }), [route, navigate, memories, loadMemories, catalog, refresh, problem, online, model, version, decisions, inbox, theme, setTheme, remember, palette, settle, asOf]);
 
   return <MeshContext.Provider value={value}>{children}</MeshContext.Provider>;
 }

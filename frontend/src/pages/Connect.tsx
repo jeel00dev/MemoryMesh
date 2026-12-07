@@ -1,6 +1,7 @@
 import { ArrowUpRight, Bot, Globe } from "lucide-react";
 import { Tabs } from "radix-ui";
 import type { ReactNode } from "react";
+import { attr, value } from "../lib/format";
 import { useMesh } from "../lib/mesh";
 import { CodeBlock } from "../ui/kit";
 
@@ -41,57 +42,64 @@ export function ConnectPage() {
   const { route, catalog } = useMesh();
   const memory = route.memory ?? "fleet";
   const origin = window.location.port === "5173" ? "http://localhost:8700" : window.location.origin;
-  const source = [...(catalog?.sources ?? [])].sort((a, b) => b.authority - a.authority)[0]?.id ?? "deploy";
-  const subject = catalog?.subjects[0];
-  const fact = subject?.facts.find((f) => !f.derived);
-  const entity = subject?.entity ?? "pay-api-01";
-  const name = subject?.name ?? entity;
-  const attribute = fact?.attribute ?? "runtime.default_python";
-  const context = fact && Object.keys(fact.context).length ? fact.context : { env: "prod" };
+  // The examples use a real fact of this memory: a settled value with a history, as its strongest source would report it.
+  const top = [...(catalog?.sources ?? [])].sort((a, b) => b.authority - a.authority)[0];
+  const picked = (catalog?.subjects ?? [])
+    .flatMap((s) => s.facts.filter((f) => f.status === "accepted" && !f.derived && !f.member && ["string", "number"].includes(typeof f.value))
+      .map((f) => ({ s, f })))
+    .sort((a, b) => b.f.evidence - a.f.evidence)[0];
+  const source = top?.id ?? "deploy";
+  const entity = picked?.s.entity ?? "pay-api-01";
+  const name = picked?.s.name ?? entity;
+  const attribute = picked?.f.attribute ?? "runtime.default_python";
+  const reported = JSON.stringify(picked ? picked.f.value : "3.13");
+  const context = picked ? picked.f.context : { env: "prod" };
+  const said = `${top?.name ?? "a deploy receipt"} says the ${attr(attribute).toLowerCase()} of ${name} is ${picked ? value(picked.f.value) : "3.13"}`;
   const contextQuery = Object.entries(context).map(([k, v]) => `${k}:${v}`).join(",");
   const contextJson = `{${Object.entries(context).map(([k, v]) => `"${k}": "${v}"`).join(", ")}}`;
+  const question = `What is the ${attr(attribute).toLowerCase()} of ${name}?`;
 
   const claudeCode = `cd memorymesh/backend\nclaude mcp add memorymesh -- uv --directory "$(pwd)" run mm mcp --memory ${memory}`;
   const args = ["--directory", "/path/to/memorymesh/backend", "run", "mm", "mcp", "--memory", memory];
   const json = JSON.stringify({ mcpServers: { memorymesh: { command: "uv", args } } }, null, 2);
   const vscode = JSON.stringify({ servers: { memorymesh: { type: "stdio", command: "uv", args } } }, null, 2);
-  const curl = `# remember: a deploy receipt says ${entity} now runs 3.13
+  const curl = `# remember: ${said}
 curl ${origin}/v1/${memory}/remember \\
   -H 'content-type: application/json' -d '{
   "source": "${source}",
   "facts": [{"entity": "${entity}", "attribute": "${attribute}",
-             "value": "3.13", "context": ${contextJson}}]
+             "value": ${reported}, "context": ${contextJson}}]
 }'
 
 # recall: what is true now (swap recall for why to get the evidence trail)
 curl -G ${origin}/v1/${memory}/recall \\
-  -d entity=${entity} -d attribute=${attribute} \\
-  -d context=${contextQuery}
+  -d entity=${encodeURIComponent(entity)} -d attribute=${attribute}${contextQuery ? ` \\
+  --data-urlencode context=${JSON.stringify(contextQuery)}` : ""}
 
 # or ask in plain words
-curl -G ${origin}/v1/${memory}/ask --data-urlencode "q=What changed for ${name}?"`;
+curl -G ${origin}/v1/${memory}/ask --data-urlencode "q=${question}"`;
   const python = `import httpx
 
 mesh = httpx.Client(base_url="${origin}/v1/${memory}")
 mesh.post("/remember", json={"source": "${source}", "facts": [
-    {"entity": "${entity}", "attribute": "${attribute}", "value": "3.13", "context": ${contextJson}}]})
+    {"entity": "${entity}", "attribute": "${attribute}", "value": ${reported}, "context": ${contextJson}}]})
 
 (answer,) = mesh.get("/recall", params={"entity": "${entity}", "attribute": "${attribute}",
                                        "context": "${contextQuery}"}).json()["answers"]
 print(answer["value"], answer["status"], answer["since"])
-print(mesh.get("/ask", params={"q": "What changed for ${name}?"}).json()["text"])`;
+print(mesh.get("/ask", params={"q": "${question}"}).json()["text"])`;
   const local = `# a model on this machine as the agent (llama.cpp, CPU only), using these tools over MCP
 scripts/llm-server.sh &
 cd backend
 uv run python ../examples/local_agent.py --memory ${memory} \\
-  "What changed for ${name}, and why?"`;
+  "${question.replace("?", "")}, and why?"`;
 
   return (
     <div className="connect">
       <Step n={1} title="Run it" text={<>One process serves this UI, the API and the live event stream. Needs Python 3.12+ and PostgreSQL; set <code className="mono">MEMORYMESH_DSN</code> to use your own database.</>}>
         <CodeBlock code={"cd memorymesh/backend\nuv run mm serve"} />
       </Step>
-      <Step n={2} title="Give your agent a memory" text="Any MCP client works. Your agent gets seven tools; no SDK, no prompt changes.">
+      <Step n={2} title="Give your agent a memory" text="Any MCP client works. Your agent gets eight tools; no SDK, no prompt changes.">
         <Tabs.Root defaultValue="claude">
           <Tabs.List className="tabs compact" aria-label="Client">
             <Tabs.Trigger className="tab" value="claude">Claude Code</Tabs.Trigger>

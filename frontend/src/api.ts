@@ -89,6 +89,8 @@ export type Suggestion = FactRef & { name: string; label: string };
 export type Asked = {
   question: string; text: string; understood: AskReading | null; verb?: AskReading["verb"];
   missing?: "subject" | "attribute" | null; suggestions?: Suggestion[];
+  /** Set by the interface when the server could not be reached at all. */
+  offline?: boolean;
   result?: { answers?: Answer[]; trails?: Trail[]; note?: string; beliefs?: Belief[];
              subjects?: { entity: string; context: Context; since: string | null }[] };
 };
@@ -192,7 +194,11 @@ export class ApiError extends Error {
 export const contextParam = (c: Context) => Object.entries(c).map(([k, v]) => `${k}:${v}`).join(",");
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...init });
+  // no answer at all (the server is down): one clear error, apart from the server's own
+  const response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...init }).catch((e: Error) => {
+    if (e.name === "AbortError") throw e;
+    throw new ApiError("offline", "Can't reach MemoryMesh.", "Start it with uv run mm serve in backend/.");
+  });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     const e = body?.error ?? { code: "http", message: body?.detail ? JSON.stringify(body.detail) : response.statusText };
@@ -251,9 +257,12 @@ export const api = {
       `/v1/memories/${encodeURIComponent(m)}/import`, { method: "POST", body: JSON.stringify(doc) }),
 };
 
-/** Live decisions and message updates; returns a function that closes the stream. */
-export function listen(m: string, on: { decision: (d: Decision) => void; message: (msg: Message) => void }) {
+/** Live decisions and message updates; returns a function that closes the stream. `state` hears when the stream
+ *  drops and when it is back (the browser reconnects on its own). */
+export function listen(m: string, on: { decision: (d: Decision) => void; message: (msg: Message) => void; state?: (up: boolean) => void }) {
   const source = new EventSource(`/v1/${m}/events`);
+  source.onopen = () => on.state?.(true);
+  source.onerror = () => on.state?.(false);
   source.addEventListener("decision", (e) => on.decision(JSON.parse((e as MessageEvent).data)));
   source.addEventListener("message", (e) => on.message(JSON.parse((e as MessageEvent).data)));
   return () => source.close();
