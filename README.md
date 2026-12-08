@@ -2,7 +2,7 @@
 
 Conflict-aware, time-aware long-term memory for AI agents. When new information arrives, MemoryMesh decides whether it should **replace, modify, coexist with or reject** what it already holds, and it keeps temporal validity, provenance, evidence strength, disputes, context and dependent conclusions. [Problem statement](docs/problem-statement.md)
 
-**Latest checkpoint 0.7 · 7 December 2026 · use it end to end** · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
+**Latest checkpoint 0.8 · 8 December 2026 · complete** · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
 ![One fact replayed: what was known at noon on Wednesday, before the deploy receipt was amended](docs/images/fact-replay.png)
 
@@ -29,7 +29,7 @@ curl -G localhost:8700/v1/fleet/recall -d entity=pay-api-01 \
   -d attribute=runtime.default_python -d context=env:prod
 ```
 
-The UI's Connect page has the same snippets for Claude Desktop, Cursor and VS Code, and `/docs` serves the OpenAPI reference. `uv run pytest` runs 70 tests, including every decision rule, incremental = full recomputation, the API and MCP tools, plain-language questions, settling, and export → import round trips; `MM_DEMOS=1 uv run pytest tests/test_demos.py` replays the PyTorch and llama.cpp demos with their expected answers (about two minutes).
+The UI's Connect page has the same snippets for Claude Desktop, Cursor and VS Code, and `/docs` serves the OpenAPI reference. `uv run pytest` runs 76 tests, including every decision rule, incremental = full recomputation, the API and MCP tools, plain-language questions and rankings, settling and undoing it, stale facts, changes between two moments, and export → import round trips; `MM_DEMOS=1 uv run pytest tests/test_demos.py` replays the PyTorch and llama.cpp demos with their expected answers (about two minutes).
 
 ### Command line
 
@@ -70,19 +70,22 @@ uv run mm eval-extract --details           # measured agreement with the hand-wr
 
 ## A five-minute tour
 
-With the llama.cpp memory loaded and `mm serve` running, open http://localhost:8700:
+With the llama.cpp memory loaded and `mm serve` running, open http://localhost:8700. The compass in the rail starts a six-step guided tour of the same ground.
 
 1. **Ask.** Press Ctrl K and ask in plain words: *What port does the server use?*, *When did the server's default port change?*, *Why is the CPU benchmark for Qwen3-30B disputed?* The answer comes first, then how the question was read. *Context-aware retrieval.*
 2. **Overview.** The month's evidence stacked by source (switch to *Outcome* for changed, confirmed, and rejected or paused), the year by day, and *Needs attention*: 36 disputes, 17 open questions and 49 unverified reports, each with its quote. *Contradiction engine.*
 3. **One fact through time.** Search "port" and open *Server · Default port*, then press **Replay**: 8080, a notice in August (planned, not yet true), then 9931 from the October release. The history shows each decision with its rule, with stale docs and chat rejected. *Temporal reasoning, provenance.*
 4. **A dispute.** Open *llama.cpp · Tokens per second* for CPU · Qwen3-30B-A3B Q8_0: two sources of equal weight disagree, both sides are cited, and nothing is overwritten. Press **Settle** to record what you checked; the other side stays on record, overruled. An open question (*Which backend does this apply to?*) gets **Answer** in the overview. *Contradictions, context, confidence.*
-5. **Graph.** The *Memories* view draws every fact with the claims wired into it; pick a source to see everything it said. The *Subjects* view shows the links between subjects. *Memory graph, dependencies.*
-6. **Activity.** Every decision with its rule and reason, filtered by changes, confirmations or what needs attention.
-7. **Connect.** Give an agent the same memory over MCP (or run `examples/local_agent.py` with the local model); what it writes appears live, with what was decided.
+5. **Time travel.** Press **Now** in the header and pick a day, or press play: the whole app shows what was known then, with a strip that leads back to now. *What changed* on the overview lists what moved since your last visit or across the span you travelled, and facts nobody has confirmed in time are flagged stale.
+6. **Graph.** The *Memories* view draws every fact with the claims wired into it; pick a source to see everything it said. The *Subjects* view shows the links between subjects. *Memory graph, dependencies.*
+7. **Activity.** Every decision with its rule and reason, filtered by changes, confirmations or what needs attention.
+8. **Connect.** Give an agent the same memory over MCP (or run `examples/local_agent.py` with the local model); what it writes appears live, with what was decided.
 
 ## What works now
 
 - Seven explained decisions (record, corroborate, replace, modify, coexist, reject, defer) with 19 named rules, driven by a per-domain authority policy.
+- Fast and small, measured on a laptop CPU with PostgreSQL (medians): storing one fact, decision included, 4.7 ms; recall 8 ms; a question in plain words 44 ms. The llama.cpp year (1,087 pieces of evidence) loads in 12 s and exports to 557 KB.
+- Time travel across the whole app, what changed between two moments (`changes`, REST and MCP), stale facts by a per-attribute confirmation window, and the story of every fact in a few sentences written by rules.
 - Bitemporal answers: what held at a time, and what MemoryMesh knew at a time. Every earlier answer stays reproducible.
 - Provenance: copies never count as independent confirmation, and amendments and retractions work even when they arrive before the original.
 - Context: environment-scoped facts, multi-valued facts, and questions about ambiguous context instead of guesses.
@@ -140,7 +143,7 @@ The same interface on the PyTorch bug hunt (4,715 claims about 795 subjects):
 | [`docs/problem-statement.md`](docs/problem-statement.md) | The hackathon brief and where each requirement is implemented |
 | [`docs/architecture.md`](docs/architecture.md) | Design, semantics, guarantees, scale notes and roadmap |
 | [`docs/research/`](docs/research/problem-and-outcomes.md) | Research checkpoints 0.1 and 0.2 (below), the [efficiency review](docs/research/efficiency-review.md) and the [vector matching check](docs/research/vector-matching.md) |
-| [`backend/memorymesh/`](backend/memorymesh) | The engine (policy, timeline, adjudication, derivation, store, queries) and its interfaces: `service.py` (the verbs, settling, export and import), `ask.py` (questions in plain words), `api.py` (REST and events), `mcp_server.py`, `cli.py` |
+| [`backend/memorymesh/`](backend/memorymesh) | The engine (policy, timeline, adjudication, derivation, store, queries) and its interfaces: `service.py` (the verbs), `interface.py` (inputs, errors and result shapes), `curation.py` (settling), `transfer.py` (export and import), `graphs.py`, `reader.py` (the background reader), `story.py` (a fact in sentences), `ask.py` (questions in plain words), `api.py` (REST and events), `mcp_server.py`, `cli.py` |
 | [`frontend/`](frontend) | The web UI (overview, facts, memory graph, activity, connection snippets): React and TypeScript, built to `frontend/dist` and served by `mm serve` (`npm run dev` for development on :5173) |
 | [`scenarios/`](scenarios) | Domain packs and replayable scenarios with expected decisions and answers, including the flagship [`fleet-week.yaml`](scenarios/fleet-week.yaml), the real-project [`pytorch-bughunt.yaml`](scenarios/pytorch-bughunt.yaml) (pack [`codebase`](scenarios/packs/codebase.yaml)) and [`llamacpp-year.yaml`](scenarios/llamacpp-year.yaml) (pack [`oss`](scenarios/packs/oss.yaml)); [`heldout/`](scenarios/heldout) messages never used to tune the prompt |
 | [`scripts/build_pytorch_demo.py`](scripts/build_pytorch_demo.py) | Builds the PyTorch scenario from the bug hunt's logs and journals |

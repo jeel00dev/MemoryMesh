@@ -2,6 +2,22 @@
 
 Each checkpoint is tagged in git (`checkpoint-X.Y`) so research and code can be navigated together.
 
+## 0.8 · 8 December 2026 · complete
+
+Time as a first-class view, freshness, the story of every fact, and a finish that holds up on a laptop, a keyboard and a dropped connection.
+
+- **Time travel.** One moment for the whole app: the catalog, the decision log and the overview answer "as of" any moment, as it was known then (beliefs are bitemporal, so counts and open questions come out as they were). A header control opens the memory's timeline: evidence per step behind the track, the moments that changed something as marks the playhead snaps to, play, keys and jumps. A sticky strip names the moment and leads back to now; data colours recede while you are in the past.
+- **Stale facts.** A pack says how often a value should be confirmed (`stale_after`). Independent support refreshes it; past the window the fact is flagged, never changed. Re-check from Needs attention, with a freshness ring on the fact.
+- **What changed.** `GET /v1/{memory}/changes` and the MCP tool `changes` between two moments: new, changed, disputed, settled, ended, gone stale, questions asked and answered. The overview's card covers your last visit, the last week, or the span you travelled.
+- **The story of a fact.** A few sentences written by rules from its history: what holds, since when, on whose word, what came before, plans, what was set aside and why, and whether it is fresh. Under the fact's title, and in history answers.
+- **Ask, refined.** Rankings ("Which backend is fastest for Qwen3-30B?") order the context the question left open, with bars and the leader set large; disputed readings are shown, not ranked. The palette suggests questions from the memory, offers follow-ups, says when the local model is reading (with Cancel), and opens at once from the keyboard.
+- **Undo.** The settle toast keeps Undo for eight seconds, and your evidence in a fact's history has Withdraw; both retract it through the engine, so the conflict returns exactly as it was.
+- **A guided tour.** Six steps over the real interface with a spotlight that springs from part to part; from the rail, and offered once on a first visit.
+- **Finish.** Charts read as tables (exact numbers, for screen readers too). The month chart, the fact list and the activity log are one keyboard stop each, with arrow keys. Pages crossfade (none with reduced motion). When the server is unreachable a strip says so and everything reloads when it is back; `mm serve` stops within two seconds on Ctrl+C with pages open. Laid out for 1280 and 1366 px. GitHub's palette for every state and badge.
+- **Clean code.** `service.py` split by concern (`interface`, `curation`, `transfer`, `graphs`, `reader`) with every caller unchanged; the backend is lint-clean under ruff's current defaults.
+- Measured on a laptop CPU: storing one fact, decision included, 4.7 ms (median); recall 8 ms; a question in plain words 44 ms. The llama.cpp year (1,087 pieces of evidence) loads in 12 s and exports to 557 KB.
+- Tests: 76 (+6): stale facts, changes between moments, the timeline, the ledger at a moment, rankings, withdrawing a settlement.
+
 ## 0.7 · 7 December 2026 · use it end to end
 
 What a judge or a new user meets first: asking in plain words, settling a conflict by hand, seeing an agent's writes arrive, and keeping a memory as a file.
